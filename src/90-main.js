@@ -82,18 +82,27 @@ function sfx(name, x, z, gain = 1, p = 0) {
 const _mm = new THREE.Matrix4(), _mq = new THREE.Quaternion(), _mv = new THREE.Vector3(), _ms = new THREE.Vector3(1, 1, 1), _torch = [];
 function step(rdt) {
   G.slowmo = Math.max(0, G.slowmo - rdt);
-  const dt = rdt * (G.slowmo > 0 ? lerp(1, .32, sat(G.slowmo / .35)) : 1);
+  const dt = !G.match && G.slowmo > 0 ? rdt * lerp(1, .32, sat(G.slowmo / .35)) : rdt;
   G.t += dt; SH.uTime.value = G.t;
   const B = G.B;
   beginParts(); G.hbars.length = 0;
   updateFX(dt, G.t);
   const live = G.phase === 'play' || G.phase === 'defeat' || G.phase === 'clear';
   if (live) {
-    updateWaves(dt); aiThink(dt);
-    for (const t of G.towers) if (t.alive) t.update(dt);
-    updateUnits(dt);
+    if (G.phase === 'play' && !UI.intro) {
+      updateWaves(dt); aiThink(dt);
+      for (const t of G.towers) if (t.alive && G.phase === 'play') t.update(dt);
+      if (G.phase === 'play' && G.match.state === 'combat') updateUnits(dt);
+      if (G.phase === 'play' && G.match.state === 'combat') updateProjectiles(dt);
+    } else {
+      for (const t of G.towers) if (t.alive) {
+        for (const archer of t.archers) rigHuman(KIT.foot, SPEC.foot, archer.e);
+      }
+    }
+    if (G.phase !== 'play' || G.match.state === 'prep') {
+      G.arrows.length = 0; G.shells.length = 0; G.stuck.length = 0; G.ashFields.length = 0;
+    }
     for (let i = G.mons.length - 1; i >= 0; i--) if (G.mons[i].dead) swapRemove(G.mons, i);
-    updateProjectiles(dt);
     for (const m of G.mons) drawMonster(m, G.t);
     for (const f of G.men) if (!f.dead) drawFootman(f);
     if (G.phase === 'play') {
@@ -139,12 +148,8 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (now - _last < 10.5) return;
   const raw = (now - _last) / 1000, rdt = Math.min(.05, Math.max(.001, raw)); _last = now; R.frameDt = rdt;
-  if (G.paused || UI.guide || document.hidden) { updateCamera(rdt); UI.update(rdt); } else {
-    // The match and preparation clocks follow visible, unpaused elapsed time,
-    // independently of frame rate, slow motion, or simulation speed.
-    if (!document.hidden) updateMatchClock(Math.max(0, raw));
-    for (let i = 0; i < G.speed; i++) step(rdt);
-  }
+  if (G.paused || UI.intro || UI.guide || document.hidden) { updateCamera(rdt); UI.update(rdt); }
+  else advanceMatch(raw, step);
   R.fade = Math.min(1, R.fade + rdt * 1.6);
   applyCamera(); renderFrame(); UI.draw();
   if (document.hidden || raw > .25) { _acc = 0; _frames = 0; return; }
@@ -180,6 +185,10 @@ function boot() {
   const B = G.B = buildBoard(G.boardSeed++, G.boardIndex++);
   R.scene.add(B.group); activateBoard(B, true);
   beginBattle(true);
+  if (!HASH.manual && !HASH.ff && !HASH.demo) {
+    UI.openDeployment();
+    step(0);
+  }
   window.addEventListener('resize', resizeRenderer);
   window.addEventListener('orientationchange', () => setTimeout(resizeRenderer, 120));
   if (window.visualViewport) window.visualViewport.addEventListener('resize', resizeRenderer);
@@ -188,9 +197,27 @@ function boot() {
   document.addEventListener('visibilitychange', () => { AU.setPaused(document.hidden); UI.dropTouches(); if (!document.hidden) { _last = performance.now(); UI.keepAwake(); } });
   window.addEventListener('blur', () => UI.dropTouches());
   for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => setTimeout(resizeRenderer, 60));
-  window.__cw = { G, R, CAM, UI, LT, FX, AI, PX, MON, step, setPhase, spawnMonster, hitMonster, MAT, tick(dt, render) { R.frameDt = dt; updateMatchClock(dt); step(dt); R.fade = 1; applyCamera(); if (render) renderFrame(); UI.draw(); }, bench(n = 40) { const gl = R.renderer.getContext(), px = new Uint8Array(4); applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let i = 0; i < n; i++) { applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } return +((performance.now() - t0) / n).toFixed(2); }, build(i, kind, lvl) { const pad = G.B.pads[i]; if (pad.tower) return; G.gold += 999; const t = buildTower(pad, kind, false); for (let k = 0; k < 90; k++) step(1 / 30); for (let l = 0; l < (lvl || 0); l++) { G.gold += 999; upgradeTower(t); for (let k = 0; k < 90; k++) step(1 / 30); } return t.kind + t.lvl; } };
+  window.__cw = { G, R, CAM, UI, LT, FX, AI, PX, MON, step, setPhase, spawnMonster, hitMonster, MAT,
+    tick(dt, render) {
+      R.frameDt = dt;
+      if (!UI.intro) advanceMatch(dt, step);
+      R.fade = 1; applyCamera(); if (render) renderFrame(); UI.draw();
+    },
+    bench(n = 40) { const gl = R.renderer.getContext(), px = new Uint8Array(4); applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let i = 0; i < n; i++) { applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } return +((performance.now() - t0) / n).toFixed(2); },
+    build(i, kind, lvl = 0) {
+      const pad = G.B.pads[i];
+      if (G.phase !== 'play' || UI.intro || !pad || pad.tower || !TOWER[kind]) return;
+      G.gold += 999;
+      const t = buildTower(pad, kind, false);
+      advanceMatch(3, step);
+      for (let l = 0; l < Math.min(2, lvl) && G.phase === 'play'; l++) {
+        G.gold += 999; upgradeTower(t); advanceMatch(3, step);
+      }
+      return t.kind + t.lvl;
+    },
+  };
   if (HASH.k) G.k = +HASH.k;
-  if (HASH.ff) { const n = Math.round(+HASH.ff * 30); for (let i = 0; i < n; i++) { updateMatchClock(1 / 30); step(1 / 30); } CAM.sx = CAM.fx; CAM.sz = CAM.fz; R.fade = 1; }
+  if (HASH.ff) { advanceMatch(Number(HASH.ff), step); CAM.sx = CAM.fx; CAM.sz = CAM.fz; R.fade = 1; }
   if (HASH.phase) setPhase(HASH.phase);
   if (HASH.cam) { const c = HASH.cam.split(',').map(Number); window.__cw.lock = c; }
   const ld = document.getElementById('load'); if (ld) ld.remove();

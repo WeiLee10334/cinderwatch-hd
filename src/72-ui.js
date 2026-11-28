@@ -1,10 +1,11 @@
 
 const UI = (() => {
+  const hudRandom = makeRng(0x51c0);
   const U = {
     ctx: null, s: 3, insetTop: 0, goldShown: 0, hurt: 0, coins: [], msg: null, hover: null, menu: null, armed: null, idle: 99, mx: -1, my: -1, inside: false,
     btns: [], hotBtn: null, press: null, gp: { sel: -1, t: 0, prev: [] , active: false }, goldBump: 0, deny: 0, hintT: 0, titleT: 0, rangeMesh: null, padMesh: null, soundRect: null, cmdRect: null, manual: false, moved: 99, focus: 0, slainBump: 0, lastSlain: 0,
     touch: false, ptrs: new Map(), gest: null, lastTap: { t: -9, x: 0, y: 0 }, waveRect: null, followRect: null, menuRect: null, wake: null, panning: false,
-    hud: [], tips: [], tip: null, keys: new Set(), sndArmed: false, vvT: 0, vvN: 0, guide: false,
+    hud: [], tips: [], tip: null, keys: new Set(), sndArmed: false, vvT: 0, vvN: 0, guide: false, intro: false,
   };
   const COLR = { bg: 'rgba(9,11,17,0.86)', bg2: 'rgba(24,27,38,0.94)', bd: '#5d4c35', bdHi: '#e8b04a', tx: '#efe4cd', dim: '#a79e8a', amber: '#e8b04a', ember: '#ff8a3c', cold: '#8fc7ff', red: '#e5553c', dark: '#0b0d14', ok: '#9fd08a' };
   const _pv = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3();
@@ -15,9 +16,54 @@ const UI = (() => {
   U.banner = (text, dur, big) => { U.msg = { text, t: 0, dur, big }; };
   U.ping = (x, y, z, byPlayer) => { fxTimed(4, x, y + .12, z, 5, 5, byPlayer ? 1.0 : 1.5, byPlayer ? 1.4 : 1.1, byPlayer ? 1.8 : .5, .7, .55, { ground: true }); };
   U.closeMenu = () => { U.menu = null; U.armed = null; };
+  let deploymentDialog;
+  U.openDeployment = () => {
+    if (!deploymentDialog) {
+      deploymentDialog = document.createElement('dialog');
+      deploymentDialog.id = 'deployment';
+      deploymentDialog.setAttribute('aria-labelledby', 'deployment-title');
+      deploymentDialog.innerHTML = `<style>
+        #deployment{box-sizing:border-box;width:min(92vw,27rem);max-height:94dvh;padding:clamp(16px,4vw,28px);color:#efe4cd;background:rgba(16,20,26,.97);border:1px solid #a78449;border-radius:5px;box-shadow:0 10px 70px #08090c;text-align:left;font:16px/1.45 system-ui,sans-serif;letter-spacing:normal}
+        #deployment::backdrop{background:rgba(4,7,12,.43)}
+        #deployment header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+        #deployment h1{margin:0;color:#ffdc9b;font:700 clamp(23px,5vw,32px)/1.2 Georgia,"Noto Serif TC",serif}
+        #deployment p{margin:12px 0;color:#e9dfd0}
+        #deployment .deployment-timing{margin:8px 0;color:#bdaf99;font-size:14px}
+        #deployment button{cursor:pointer;min-height:44px;padding:8px 14px;border:1px solid #78664c;border-radius:3px;background:#252934;color:#efe4cd;font:600 16px/1.2 system-ui,sans-serif}
+        #deployment button:focus-visible{outline:2px solid #ffe6aa;outline-offset:2px}
+        #deployment [data-action="language"]{min-height:38px;padding:6px 9px;font-size:14px}
+        #deployment .deployment-actions{display:flex;gap:9px;margin-top:18px}
+        #deployment .deployment-actions button{flex:1}
+        #deployment [data-action="play"]{background:#e4ab54;color:#1c160f;border-color:#f8cb7c}
+      </style><header><h1 id="deployment-title" data-copy="Defend the beacon"></h1><button type="button" data-action="language"></button></header>
+      <p class="deployment-timing" data-copy="3 stages · up to 90s each"></p>
+      <p data-copy="Choose a pad and build a tower. Hold the beacon in stage one, then beat each boss before time runs out."></p>
+      <div class="deployment-actions"><button type="button" data-action="play" data-copy="Take command"></button><button type="button" data-action="watch" data-copy="Watch AI"></button></div>`;
+      deploymentDialog.addEventListener('cancel', e => e.preventDefault());
+      deploymentDialog.addEventListener('click', e => {
+        const action = e.target.closest('button')?.dataset.action;
+        if (action === 'language') { toggleLanguage(); translateDeployment(); }
+        if (action === 'play' || action === 'watch') U.startDeployment(action === 'play');
+      });
+      document.body.appendChild(deploymentDialog);
+    }
+    U.closeMenu(); U.guide = false; U.intro = true; U.keys.clear(); U.dropTouches();
+    translateDeployment();
+    if (!deploymentDialog.open) deploymentDialog.showModal();
+    deploymentDialog.querySelector('[data-action="play"]').focus();
+  };
+  function translateDeployment() {
+    for (const node of deploymentDialog.querySelectorAll('[data-copy]')) node.textContent = I18N.tr(node.dataset.copy);
+    deploymentDialog.querySelector('[data-action="language"]').textContent = I18N.lang === 'zh' ? 'English' : '繁體中文';
+  }
+  U.startDeployment = manual => {
+    if (!U.intro) return;
+    U.setManual(manual); U.intro = false; U.idle = 0; U.titleT = 7; U.dropTouches();
+    deploymentDialog.close(); audioGesture(); U.keepAwake();
+  };
   U.coinFrom = (x, y, z, value) => {
     if (U.coins.length > 70) { U.goldShown += value; return; }
-    const p = proj(x, y, z); U.coins.push({ sx: p.x, sy: p.y, t: 0, T: rr(.55, .8), value, cx: p.x + rr(-60, 60) * U.s, cy: p.y - rr(30, 70) * U.s });
+    const p = proj(x, y, z); U.coins.push({ sx: p.x, sy: p.y, t: 0, T: hudRandom.range(.55, .8), value, cx: p.x + hudRandom.range(-60, 60) * U.s, cy: p.y - hudRandom.range(30, 70) * U.s });
   };
 
   function plate(x, y, w, h, o = {}) {
@@ -42,6 +88,7 @@ const UI = (() => {
     U.touch = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
     const D = () => R.dpr || 1, pos = e => [e.clientX * D(), e.clientY * D()];
     window.addEventListener('pointerdown', e => {
+      if (U.intro) return;
       const [x, y] = pos(e); U.touch = e.pointerType !== 'mouse'; U.mx = x; U.my = y; U.inside = true; U.gp.active = false; U.moved = 0;
       U.ptrs.set(e.pointerId, { x, y, x0: x, y0: y });
       audioGesture();
@@ -51,6 +98,7 @@ const UI = (() => {
       e.preventDefault();
     }, { passive: false });
     window.addEventListener('pointermove', e => {
+      if (U.intro) return;
       const [x, y] = pos(e), p = U.ptrs.get(e.pointerId);
       if (e.pointerType === 'mouse' || p) { U.mx = x; U.my = y; U.inside = true; U.moved = 0; U.gp.active = false; }
       if (!p) return;
@@ -72,8 +120,8 @@ const UI = (() => {
     window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
     window.addEventListener('pointerleave', () => { if (!U.ptrs.size) U.inside = false; });
     document.addEventListener('mouseleave', () => { if (!U.ptrs.size) U.inside = false; });
-    window.addEventListener('wheel', e => { const [x, y] = pos(e), d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; camZoomTo(camZoomNow() * Math.exp(-clamp(d, -160, 160) * (e.ctrlKey ? .012 : .0024)), x, y, 16); e.preventDefault(); }, { passive: false });
-    const stop = e => { if (e.cancelable) e.preventDefault(); };
+    window.addEventListener('wheel', e => { if (U.intro) return; const [x, y] = pos(e), d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY; camZoomTo(camZoomNow() * Math.exp(-clamp(d, -160, 160) * (e.ctrlKey ? .012 : .0024)), x, y, 16); e.preventDefault(); }, { passive: false });
+    const stop = e => { if (!U.intro && e.cancelable) e.preventDefault(); };
     for (const ev of ['touchmove', 'touchcancel', 'dblclick', 'gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, stop, { passive: false });
     document.addEventListener('touchstart', e => {
       stop(e); const n = e.touches.length;
@@ -86,14 +134,28 @@ const UI = (() => {
     window.addEventListener('blur', () => U.keys.clear());
     window.addEventListener('contextmenu', e => e.preventDefault());
     window.addEventListener('keydown', e => {
+      if (U.intro) {
+        if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key.toLowerCase() === 'c') { e.preventDefault(); U.startDeployment(false); }
+        if (e.key.toLowerCase() === 'l') { e.preventDefault(); toggleLanguage(); translateDeployment(); }
+        return; // Enter, Space and Tab use the dialog's focused native button.
+      }
+      if (matchEnded() || U.guide) {
+        if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+        const k = e.key.toLowerCase();
+        if (k === 'l') toggleLanguage();
+        else if (matchEnded() && (k === 'enter' || k === ' ')) restartMatch();
+        else if (U.guide && (k === 'escape' || k === 'h' || k === 'enter')) U.guide = false;
+        e.preventDefault(); return;
+      }
       if (PAN[e.code] && !e.ctrlKey && !e.metaKey && !e.altKey) { U.keys.add(e.code); e.preventDefault(); }
       if (e.repeat) return; audioGesture(); U.keepAwake(); U.touch = false;
       const k = e.key;
-      if (G.match && G.match.rewardChoices && G.match.rewardChoices.length && k >= '1' && k <= '3') { touchInput(); chooseReward(+k - 1); e.preventDefault(); }
-      else if (k >= '1' && k <= '4') { pickKind(TOWER_KINDS[+k - 1]); e.preventDefault(); }
+      if (/^[1-9]$/.test(k) && +k <= TOWER_KINDS.length) { pickKind(TOWER_KINDS[+k - 1]); e.preventDefault(); }
       else if (k === ' ' || k === 'Enter') { callWave(); e.preventDefault(); }
       else if (k === 'Escape') { if (U.guide) U.guide = false; else U.closeMenu(); }
       else if (k === 'u' || k === 'U') { const t = (U.menu && U.menu.tower) || (U.hover && U.hover.tower); if (t) { touchInput(); doUpgrade(t); } }
+      else if ((k === 't' || k === 'T') && U.menu?.tower) { toggleTowerTarget(U.menu.tower); }
       else if (k === 'x' || k === 'X' || k === 'Delete' || k === 'Backspace') { const t = U.menu && U.menu.tower; if (t) { touchInput(); if (U.menu.sellArm) doSell(t); else { U.menu.sellArm = true; sfx('uiHover', t.x, t.z, .8); } } }
       else if (k === 'p' || k === 'P') { togglePause(); }
       else if (k === 'q' || k === 'Q') { toggleQuality(); }
@@ -141,7 +203,16 @@ const UI = (() => {
   }
   function btnAt(x, y) { const m = U.touch ? 44 : 0; for (const b of U.btns) if (inRect(b, x, y, m)) return b; for (const b of U.hud) if (inRect(b, x, y, m)) return b; return null; }
   function hudAt(x, y) { return inRect(U.menuRect, x, y, 0); }
-  function callWave() { touchInput(); if (callWaveEarly()) { sfx('uiClick', CAM.x, CAM.z, .8); buzz(10); } else sfx('uiDeny', CAM.x, CAM.z, .5); }
+  function matchEnded() { return G.match && (G.match.state === 'victory' || G.match.state === 'defeat'); }
+  function restartMatch() {
+    const url = new URL(location.href), params = new URLSearchParams(url.hash.slice(1));
+    if (params.has('ff') || params.has('demo') || params.has('manual') || params.has('phase')) {
+      for (const key of ['ff', 'demo', 'manual', 'phase', 'k', 'cam']) params.delete(key);
+      url.hash = params.toString(); history.replaceState(null, '', url);
+    }
+    location.reload();
+  }
+  function callWave() { if (G.match) return; touchInput(); if (callWaveEarly()) { sfx('uiClick', CAM.x, CAM.z, .8); buzz(10); } else sfx('uiDeny', CAM.x, CAM.z, .5); }
   function audioGesture() { if (!AU.ready) AU.unlock(); }
   function touchInput() { U.idle = 0; U.manual = true; }
   function toggleCommand() { U.setManual(!U.manual); U.idle = 0; sfx('uiClick', CAM.x, CAM.z, .8); }
@@ -149,6 +220,10 @@ const UI = (() => {
   function doBuild(pad, kind) { touchInput(); if (buildTower(pad, kind, true)) { sfx('uiClick', pad.x, pad.z, .8); buzz(12); U.menu = null; U.armed = null; return true; } deny(); return false; }
   function doUpgrade(t) { if (upgradeTower(t, true)) { sfx('uiClick', t.x, t.z, .8); buzz(12); U.menu = null; return true; } deny(); return false; }
   function doSell(t) { if (sellTower(t)) { U.menu = null; return true; } return false; }
+  function toggleTowerTarget(t) {
+    if (t.kind === 'guard') return;
+    touchInput(); t.focusSupport = !t.focusSupport; sfx('uiClick', t.x, t.z, .6); buzz(10);
+  }
   function pickKind(kind) {
     touchInput();
     if (U.menu && U.menu.pad && !U.menu.pad.tower) { doBuild(U.menu.pad, kind); return; }
@@ -171,6 +246,11 @@ const UI = (() => {
   }
   function onTap(x, y, held) {
     const now = performance.now();
+    if (matchEnded() || U.guide) {
+      const button = btnAt(x, y), id = matchEnded() ? 'restart' : 'close-guide';
+      if (button && button.id === id) button.fn();
+      return;
+    }
     const b = held && inRect(held, x, y, U.touch ? 44 : 8) ? held : btnAt(x, y); if (b) { if (!b.hud) touchInput(); b.fn(); return; }
     if (inRect(U.menuRect, x, y, 0)) return;
     const h = pickPad(x, y);
@@ -195,9 +275,27 @@ const UI = (() => {
     const st = U.gp, b = i => !!(gp.buttons[i] && gp.buttons[i].pressed), was = i => !!st.prev[i], hit = i => b(i) && !was(i);
     let ax = (Math.abs(gp.axes[0]) > .5 ? Math.sign(gp.axes[0]) : 0) + (b(15) ? 1 : 0) - (b(14) ? 1 : 0), ay = (Math.abs(gp.axes[1]) > .5 ? Math.sign(gp.axes[1]) : 0) + (b(13) ? 1 : 0) - (b(12) ? 1 : 0);
     st.t -= dt;
+    if (U.intro) {
+      if (!ax && !ay) st.t = 0;
+      if ((ax || ay) && st.t <= 0) {
+        const buttons = Array.from(deploymentDialog.querySelectorAll('button'));
+        const next = buttons.indexOf(document.activeElement) + Math.sign(ax || ay);
+        buttons[(next + buttons.length) % buttons.length].focus(); st.t = .24;
+      }
+      if (hit(0)) document.activeElement?.click();
+      else if (hit(9)) U.startDeployment(true);
+      for (let i = 0; i < 16; i++) st.prev[i] = b(i);
+      return;
+    }
+    if (matchEnded() || U.guide) {
+      if (matchEnded()) { if (hit(0) || hit(9)) restartMatch(); }
+      else if (hit(0) || hit(1)) U.guide = false;
+      for (let i = 0; i < 16; i++) st.prev[i] = b(i);
+      return;
+    }
     if ((ax || ay) && st.t <= 0) {
       st.t = .22; st.active = true; touchInput(); audioGesture();
-      if (U.menu) { const n = U.btns.length || 1; U.menu.focus = ((U.menu.focus + (ax || ay)) % n + n) % n; sfx('uiHover', CAM.x, CAM.z, .6); }
+      if (U.menu) { const n = U.btns.length || 1; U.menu.focus = ((U.menu.focus + (ax || ay * (U.menu.cols || 1))) % n + n) % n; sfx('uiHover', CAM.x, CAM.z, .6); }
       else {
         const P = G.B.pads; if (st.sel < 0) st.sel = 0; const cur = proj(P[st.sel].x, P[st.sel].y, P[st.sel].z); let best = -1, bs = 1e9;
         P.forEach((p, i) => { if (i === st.sel) return; const q = proj(p.x, p.y, p.z), dx = q.x - cur.x, dy = q.y - cur.y, along = dx * ax + dy * ay; if (along <= 4) return; const off = Math.abs(-dx * ay + dy * ax), sc = along + off * 2.2; if (sc < bs) { bs = sc; best = i; } });
@@ -244,6 +342,7 @@ const UI = (() => {
   function draw() {
     const c = U.ctx, s = U.s, W = R.dw, H = R.dh, pad = 5 * s, LH = PX.LINE * s;
     c.clearRect(0, 0, W, H); U.btns.length = 0; let hot = null;
+    if (U.intro) { U.hud.length = 0; U.hotBtn = null; return; }
     const pix = Math.max(1, Math.round(R.dh / R.ih));
     for (const b of G.hbars) {
       const p = proj(b.x, b.y, b.z), w = (b.boss ? 34 : b.man ? 8 : 9) * pix, h = (b.boss ? 2 : 1) * pix, x = Math.round(p.x - w / 2), y = Math.round(p.y);
@@ -267,20 +366,34 @@ const UI = (() => {
       PX.icon(c, st[0], x, iy, s, st[0] === 'flame' ? .55 + .45 * (G.lives / G.maxLives) : 1); if (st[0] === 'coin') { goldPos.x = x + iw * s / 2; goldPos.y = iy + ih * s / 2; }
       x += iw * s + 2 * s; text(st[1], x, y0 + Math.round((hS - LH) / 2) + s, st[2]); x += Math.max(tw(st[1]), tw('000')) + 6 * s;
     }
-    const match = G.match, clock = match ? Math.max(0, Math.ceil(match.remaining)) : 180;
-    const clockText = Math.floor(clock / 60) + ':' + String(clock % 60).padStart(2, '0');
-    const wn = match ? 'Stage ' + match.stage + ' · ' + clockText : 'Wave ' + Math.max(1, waveNumber());
+    const match = G.match, preparing = match && match.state === 'prep';
+    let wn = 'Wave ' + Math.max(1, waveNumber());
+    if (match) {
+      const clock = Math.max(0, Math.ceil((preparing ? match.prep : STAGE_SECONDS - match.combatElapsed) - 1e-9));
+      const clockText = Math.floor(clock / 60) + ':' + String(clock % 60).padStart(2, '0');
+      wn = (preparing ? 'Prepare' : 'Stage ' + match.stage + '/3') + ' · ' + clockText;
+    }
     const callable = !match && G.phase === 'play' && !G.spawning && !G.bossWave && G.nextIn > .4;
     let sub, frac = -1;
-    if (match && match.state === 'prep') { sub = 'Prepare: ' + Math.ceil(match.prep) + 's'; frac = 1 - match.prep / 15; }
+    if (preparing) { sub = 'Build for stage ' + (match.stage + 1); frac = 1 - match.prep / PREP_SECONDS; }
     else if (match && match.state === 'victory') sub = 'Victory';
     else if (match && match.state === 'defeat') sub = 'Defeat';
-    else if (match && match.boss === 'mid') sub = 'Mid boss · ' + Math.max(0, Math.ceil(55 - match.combatElapsed)) + 's';
-    else if (match && match.boss === 'final') sub = 'Final boss';
-    else if (match && match.nextPreview) sub = 'Next: ' + match.nextPreview;
+    else if (match) {
+      const alive = G.mons.reduce((count, mob) => count + (!mob.dead && mob.hp > 0 ? 1 : 0), 0);
+      if (match.bossEntity && match.bossEntity.hp > 0 && !match.bossEntity.dead) {
+        const status = match.bossEntity.guardedBy ? 'Drum guard' : match.boss === 'mid' ? 'Mid boss' : 'Final boss';
+        const escorts = Math.max(0, alive - 1);
+        sub = status + ' · ' + escorts + (escorts === 1 ? ' escort' : ' escorts');
+      } else if (alive && match.nextPreview) {
+        sub = alive + ' on the road · Next: ' + match.nextPreview;
+      } else if (match.nextPreview) sub = 'Next: ' + match.nextPreview;
+      else sub = alive + ' on the road';
+    }
     else if (G.phase === 'play') { if (!G.spawning && !G.bossWave && G.nextIn > 0) { sub = callable && (tch || over(U.waveRect ? U.waveRect.x : -1, U.waveRect ? U.waveRect.y : -1, U.waveRect ? U.waveRect.w : 0, U.waveRect ? U.waveRect.h : 0)) ? (tch ? 'Tap to call · +' : 'Call now · +') + Math.round(G.nextIn * 3) : 'Next wave in ' + Math.ceil(G.nextIn); frac = 1 - G.nextIn / 6.5; } else { const n = G.mons.length + G.queue.length; sub = n + ' on the road'; } }
     else sub = G.phase === 'defeat' ? 'The fire has died' : G.phase === 'clear' ? 'Boss defeated' : 'A new pass awaits';
-    const bw = PX.iconSize('banner')[0] * s, wW = Math.max(bw + 3 * s + tw(wn), tw(sub), tw('Next wave in 0'), tw('Tap to call · +00')) + pad * 2 + 4 * s, hW = LH * 2 + pad * 2 + s;
+    const bw = PX.iconSize('banner')[0] * s;
+    if (match && sub.includes(' · Next: ') && tw(sub) > Wr - iL - 24 * s) sub = sub.split(' · ')[0];
+    const wW = Math.max(bw + 3 * s + tw(wn), tw(sub), match ? 0 : tw('Tap to call · +00')) + pad * 2 + 4 * s, hW = LH * 2 + pad * 2 + s;
     const you = U.playerActive(), ct = you ? 'You command' : 'AI commander', cs = tch ? (you ? 'Tap for the AI' : 'Tap a pad to play') : (you ? 'Click here for the AI' : 'Click a pad to take over');
     const ic = you ? 'hand' : 'helm', icw = PX.iconSize(ic)[0] * s, cW = Math.max(icw + 3 * s + tw(ct), tw(cs)) + pad * 2 + 2 * s, xc = Wr - cW - 5 * s, g3 = 3 * s;
     const xw = Math.round(W / 2 - wW / 2);
@@ -322,7 +435,7 @@ const UI = (() => {
     if (!langOnSecondRow) xl += zb + g3;
     let helpX = langOnSecondRow ? langX + zb + g3 : xl, helpY = langY;
     if (helpY === yB && helpX + zb + g3 > Wr - 5 * s - rightW) { helpX = 5 * s + iL; helpY = yB - zb - g3; }
-    sq('guide', helpX, zb, () => { U.guide = !U.guide; }, 'Element guide (H)', label('?', COLR.tx), U.guide, helpY);
+    sq('guide', helpX, zb, () => { U.guide = !U.guide; }, 'Field guide (H)', label('?', COLR.tx), U.guide, helpY);
     if (helpY === yB) xl = helpX + zb + g3;
     let xr = Wr - 5 * s - zb; const cur = camZoomNow();
     if (nR === 3) { sq('full', xr, zb, toggleFull, 'Full screen', corners, false); xr -= zb + g3; }
@@ -345,7 +458,7 @@ const UI = (() => {
     } else {
       const first = U.titleT < 16, a = tch ? sat(Math.min(U.titleT - 7.2, first ? 1 : 3 - U.moved, U.manual && !first ? 0 : 1, 62 - U.titleT)) : sat(Math.min(U.titleT - 7.2, 3 - Math.min(U.moved, U.idle > 20 ? U.moved : 0) + (U.titleT < 18 ? 8 : 0)));
       if (a > .02 && !U.menu && !G.paused) {
-        const parts = (tch ? ['Tap a pad to build', 'Drag to look around', 'Pinch or double-tap to zoom'] : ['Click a pad to build', '1-4 pick a tower', match ? 'H opens the element guide' : 'Space calls the next wave', 'Wheel zooms, drag moves the view']).map(I18N.tr);
+        const parts = (tch ? ['Tap a pad to build', 'Drag to look around', 'Pinch or double-tap to zoom'] : ['Click a pad to build', '1-6 pick a tower', match ? 'H opens the field guide' : 'Space calls the next wave', 'Wheel zooms, drag moves the view']).map(I18N.tr);
         let lines = [parts.join(' · ')]; if (tw(lines[0]) + pad * 2 > boxW) { lines = parts.length > 3 ? [parts.slice(0, 2).join(' · '), parts.slice(2).join(' · ')] : parts; if (lines.some(l => tw(l) + pad * 2 > boxW)) lines = parts; }
         let w = 0; for (const l of lines) w = Math.max(w, tw(l)); w += pad * 2; const h = LH * lines.length + pad * 2 - s, hx = Math.round((iL + Wr - w) / 2), hy = yUp - h;
         if (w <= boxW) { c.globalAlpha = a; plate(hx, hy, w, h); lines.forEach((l, k) => text(l, hx + w / 2, hy + pad - s + k * LH, COLR.dim, { align: 'c' })); c.globalAlpha = 1; }
@@ -355,7 +468,7 @@ const UI = (() => {
       const q = U.coins[i]; q.t += R.frameDt; const u = sat(q.t / q.T), e = u * u * (3 - 2 * u), a = 1 - e;
       const px = a * a * q.sx + 2 * a * e * q.cx + e * e * goldPos.x, py = a * a * q.sy + 2 * a * e * q.cy + e * e * goldPos.y;
       PX.icon(c, 'coin', Math.round(px - 4 * s * .75), Math.round(py - 4 * s * .75), Math.max(2, s - 1), 1);
-      if (u >= 1) { U.goldShown = Math.min(G.gold, U.goldShown + q.value); U.goldBump = 1; sfx('coin', CAM.x, CAM.z, .35, rnd()); U.coins.splice(i, 1); }
+      if (u >= 1) { U.goldShown = Math.min(G.gold, U.goldShown + q.value); U.goldBump = 1; sfx('coin', CAM.x, CAM.z, .35, hudRandom()); U.coins.splice(i, 1); }
     }
     if (G.lastReaction && G.lastReaction.until > G.t && !U.msg && !U.guide) {
       const label = G.lastReaction.name, w = tw(label) + pad * 2, h = LH + pad * 2 - s, x = Math.round((W - w) / 2), y = y0 + topH + 4 * s;
@@ -377,26 +490,31 @@ const UI = (() => {
       const place = (wP, hP) => { const below = p.y - hP - 7 * s < y0 + topH + 2 * s && p.y + 26 * s + hP < Hb - 4 * s; return [clamp(Math.round(p.x - wP / 2), 4 * s + iL, Wr - wP - 4 * s), below ? Math.round(p.y + 26 * s) : clamp(Math.round(p.y - hP - 7 * s), Math.min(y0 + topH + 4 * s, Hb - hP - 4 * s), Hb - hP - 4 * s)]; };
       c.globalAlpha = a;
       if (!m.tower) {
-        const bwid = 31 * s, bh = 35 * s, gapb = 3 * s, rowW = 4 * bwid + 3 * gapb;
-        let lit = null; const fk = U.gp.active ? TOWER_KINDS[m.focus % 4] : null;
-        const lines = k => k ? [TOWER[k].name].concat(TOWER[k].desc) : tch ? ['Choose a tower', 'Tap one to see what it does,', 'then tap it again to build.'] : ['Choose a tower', 'Hover or press 1 to 4', 'to see what each does.'];
-        let textW = tw('Tap again to build'); for (const k of [null].concat(TOWER_KINDS)) for (const l of lines(k)) textW = Math.max(textW, tw(l));
-        const wP = Math.max(rowW, textW) + mp * 2, hP = mp * 2 + LH + 3 * s + bh + 4 * s + LH * 3 + 2 * s + (tch ? LH + s : 0), [px, py] = place(wP, hP);
+        const bwid = 31 * s, bh = 35 * s, gapb = 3 * s, maxWidth = Wr - iL - 8 * s - 2 * mp;
+        const cols = TOWER_KINDS.length * (bwid + gapb) - gapb <= maxWidth ? TOWER_KINDS.length : Math.min(3, Math.max(1, Math.floor((maxWidth + gapb) / (bwid + gapb))));
+        const rows = Math.ceil(TOWER_KINDS.length / cols), rowW = cols * (bwid + gapb) - gapb, gridH = rows * (bh + gapb) - gapb;
+        m.cols = cols;
+        let lit = null; const fk = U.gp.active ? TOWER_KINDS[m.focus] : null;
+        const instructions = tch ? ['Choose a tower', 'Tap one to see what it does,', 'then tap it again to build.'] : ['Choose a tower', 'Hover to inspect a tower.', 'Press 1-6 or click to build.'];
+        const lines = k => (k ? [TOWER[k].name, ...TOWER[k].desc] : instructions).flatMap(line => tw(line) <= maxWidth ? [I18N.tr(line)] : wrap(line, maxWidth));
+        let textW = tw('Tap again to build'), lineCount = 0;
+        for (const kind of [null, ...TOWER_KINDS]) { const info = lines(kind); lineCount = Math.max(lineCount, info.length); for (const line of info) textW = Math.max(textW, tw(line)); }
+        const wP = Math.max(rowW, textW) + mp * 2, hP = mp * 2 + LH + 3 * s + gridH + 4 * s + LH * lineCount + 2 * s + (tch ? LH + s : 0), [px, py] = place(wP, hP);
         U.menuRect = { x: px, y: py, w: wP, h: hP };
         plate(px, py, wP, hP); text('Build here', px + mp, py + mp - s, COLR.amber);
         const bx0 = px + Math.round((wP - rowW) / 2), by = py + mp + LH + 3 * s;
         TOWER_KINDS.forEach((kind, i) => {
-          const d = TOWER[kind], can = G.gold >= d.cost[0], bx = bx0 + i * (bwid + gapb);
-          const r = button(bx, by, bwid, bh, 'b' + kind, can, () => { if (U.touch && m.sel !== kind) { m.sel = kind; sfx('uiHover', m.pad.x, m.pad.z, .8); } else doBuild(m.pad, kind); }, kind, m.sel === kind);
-          const [iw, ih] = PX.iconSize(d.icon); PX.icon(c, d.icon, bx + Math.round((bwid - iw * s) / 2), by + 6 * s + r.dy, s, can ? 1 : .45);
-          if (!tch) text('' + (i + 1), bx + 3 * s, by + 2 * s + r.dy, COLR.dim);
+          const d = TOWER[kind], can = G.gold >= d.cost[0], bx = bx0 + i % cols * (bwid + gapb), cellY = by + Math.floor(i / cols) * (bh + gapb);
+          const r = button(bx, cellY, bwid, bh, 'b' + kind, can, () => { if (U.touch && m.sel !== kind) { m.sel = kind; sfx('uiHover', m.pad.x, m.pad.z, .8); } else doBuild(m.pad, kind); }, kind, m.sel === kind);
+          const [iw] = PX.iconSize(d.icon); PX.icon(c, d.icon, bx + Math.round((bwid - iw * s) / 2), cellY + 6 * s + r.dy, s, can ? 1 : .45);
+          if (!tch) text('' + (i + 1), bx + 3 * s, cellY + 2 * s + r.dy, COLR.dim);
           const cw2 = 8 * s + 2 * s + tw('' + d.cost[0]), cx0 = bx + Math.round((bwid - cw2) / 2);
-          PX.icon(c, 'coin', cx0, by + bh - LH - 3 * s + r.dy, s, can ? 1 : .5); text('' + d.cost[0], cx0 + 10 * s, by + bh - LH - 3 * s + r.dy, can ? COLR.amber : COLR.red);
+          PX.icon(c, 'coin', cx0, cellY + bh - LH - 3 * s + r.dy, s, can ? 1 : .5); text('' + d.cost[0], cx0 + 10 * s, cellY + bh - LH - 3 * s + r.dy, can ? COLR.amber : COLR.red);
           if (r.lit) lit = kind;
         });
-        const ls = lines(lit || fk), ty = by + bh + 4 * s;
-        text(ls[0], px + mp, ty, lit || fk ? COLR.tx : COLR.dim); text(ls[1], px + mp, ty + LH + s, COLR.dim); if (ls[2]) text(ls[2], px + mp, ty + LH * 2 + s, COLR.dim);
-        if (tch && m.sel) { const can = G.gold >= TOWER[m.sel].cost[0]; text(can ? 'Tap again to build' : 'Not enough gold yet', px + mp, ty + LH * 3 + 2 * s, can ? COLR.amber : COLR.red); }
+        const ls = lines(lit || fk), ty = by + gridH + 4 * s;
+        ls.forEach((line, j) => text(line, px + mp, ty + j * LH + (j ? s : 0), j === 0 && (lit || fk) ? COLR.tx : COLR.dim));
+        if (tch && m.sel) { const can = G.gold >= TOWER[m.sel].cost[0]; text(can ? 'Tap again to build' : 'Not enough gold yet', px + mp, ty + LH * lineCount + 2 * s, can ? COLR.amber : COLR.red); }
       } else {
         const t = m.tower, d = t.def, maxed = t.lvl >= 2, upc = maxed ? 0 : d.cost[t.lvl + 1], can = !maxed && G.gold >= upc && t.state === 'active', refund = Math.round(t.spent * .6), L1 = t.lvl + 1;
         const ul = maxed ? 'Max level' : 'Upgrade ' + upc, sl = m.sellArm ? 'Confirm +' + refund : 'Sell +' + refund, iw9 = 9 * s, bw3 = Math.max(tw(ul), tw(sl), tw('Confirm +' + refund)) + iw9 + 11 * s, bh = (tch ? 24 : 15) * s, by0 = Math.round((bh - LH) / 2);
@@ -409,7 +527,8 @@ const UI = (() => {
         const activeRune = t.element in runeNames ? t.element : 'wood';
         const runeW = 25 * s, runeGap = 2 * s, runeRowW = runeW * 5 + runeGap * 4, runeH = (tch ? 22 : 17) * s;
         const wP = Math.max(bw3 * 2 + 3 * s, tw(d.name) + 26 * s, tw(st), tw(nx), runeRowW, tw(comboTips[activeRune])) + mp * 2;
-        const hP = mp * 2 + LH * 6 + 12 * s + bh + runeH, [px, py] = place(wP, hP);
+        const targetH = t.kind === 'guard' ? 0 : (tch ? 23 : 16) * s;
+        const hP = mp * 2 + LH * 6 + 12 * s + bh + runeH + (targetH ? targetH + 3 * s : 0), [px, py] = place(wP, hP);
         U.menuRect = { x: px, y: py, w: wP, h: hP };
         plate(px, py, wP, hP); text(d.name, px + mp, py + mp - s, COLR.amber);
         for (let i = 0; i < 3; i++) PX.icon(c, i <= t.lvl ? 'star' : 'starEmpty', px + wP - mp - (3 - i) * 6 * s, py + mp, s);
@@ -429,26 +548,17 @@ const UI = (() => {
         });
         text(comboTips[activeRune], px + mp, rrY + runeH + 2 * s, COLR.dim);
         text('Damage dealt: ' + Math.round(t.dealt || 0), px + mp, rrY + runeH + LH + 3 * s, COLR.dim);
+        if (targetH) {
+          const targetY = py + hP - mp - targetH;
+          const target = button(px + mp, targetY, wP - mp * 2, targetH, 'target', true, () => toggleTowerTarget(t), null, t.focusSupport);
+          const label = I18N.tr(t.focusSupport ? 'Target: support' : 'Target: front') + (tch ? '' : ' (T)');
+          text(label, px + wP / 2, targetY + Math.round((targetH - LH) / 2) + target.dy, t.focusSupport ? COLR.amber : COLR.tx, {align:'c'});
+        }
       }
       c.globalAlpha = 1;
     }
-    if (match && match.rewardChoices && match.rewardChoices.length && match.state === 'prep') {
-      const labels = {gold:'Supply: +120 gold', power:'Might: +20% damage', repair:'Repair: +5 lives'};
-      const panelW = Math.min(Wr - iL - 12 * s, Math.max(125 * s, ...match.rewardChoices.map(key => tw(labels[key] || key) + 18 * s)));
-      const rowH = (tch ? 22 : 16) * s, panelH = pad * 2 + LH + 3 * s + match.rewardChoices.length * (rowH + 2 * s);
-      const bx = Math.round((iL + Wr - panelW) / 2), by = clamp(Math.round(H * .3), R.hudTop + 4 * s, Hb - panelH - 7 * s);
-      plate(bx, by, panelW, panelH, {bd:COLR.bdHi, bg:COLR.bg2});
-      text('Choose one reward', bx + panelW / 2, by + pad - s, COLR.amber, {align:'c'});
-      match.rewardChoices.forEach((key, i) => {
-        const x = bx + pad, y = by + pad + LH + 3 * s + i * (rowH + 2 * s), w = panelW - 2 * pad, h = rowH;
-        const hov = over(x, y, w, h), down = U.press === 'reward-' + i;
-        plate(x, y + (down ? s : 0), w, h, {bd:hov ? COLR.bdHi : COLR.bd, bg:hov ? 'rgba(55,48,36,.98)' : COLR.bg});
-        text((i + 1) + '. ' + (labels[key] || key), x + 3 * s, y + Math.round((h - LH) / 2) + (down ? s : 0), COLR.tx);
-        const b = {id:'reward-' + i, x, y, w, h, fn:() => { touchInput(); chooseReward(i); sfx('uiClick', CAM.x, CAM.z, .7); }}; U.btns.unshift(b); if (hov) hot = b;
-      });
-    }
     if (U.guide && match && match.state !== 'victory' && match.state !== 'defeat') {
-      const source = ['Five Elements', 'Tap a tower to change its rune for free.', 'Wood: poison · Fire: burn', 'Earth: slow · Metal: bonus damage', 'Water: slow · enemy colors show elements', 'Hit the same enemy in order within 3s:', 'Wood > Fire > Earth > Metal > Water > Wood', 'Counters deal 15% more damage:', 'Wood > Earth > Water > Fire > Metal > Wood', 'Survivors retreat after stage one.', 'Defeat the mid boss before its countdown ends.', 'Bosses resist slowing effects.'];
+      const source = ['Field guide', '3 stages · up to 90s each', 'Stage 1: hold for 90s or clear all waves early.', 'Stages 2-3: defeat the boss after its vanguard.', 'When the boss falls, its escorts retreat.', 'Use the 15s breaks to build or upgrade.', 'Drummers within 4.5 units cut direct boss damage by 25%.', 'Use splash on the drummer or a counter rune on the boss.', 'Support targeting picks drummers, then necromancers.', 'Tap a tower to change its rune for free.', 'Wood: poison · Fire: burn', 'Earth: slow · Metal: bonus damage', 'Water: slow · enemy colors show elements', 'Hit the same enemy in order within 3s:', 'Wood > Fire > Earth > Metal > Water > Wood', 'Counters deal 15% more damage:', 'Wood > Earth > Water > Fire > Metal > Wood', 'Bosses resist slowing effects.'];
       const w = Math.min(Wr - iL - 12 * s, 210 * s), closeH = (tch ? 23 : 17) * s;
       let gs = s, lines = [];
       const makeLines = scale => { const out = []; for (const entry of source) { const str = I18N.tr(entry), chinese = /[\u2e80-\u9fff]/.test(str); let line = ''; for (const part of chinese ? [...str] : str.split(' ')) { const next = line ? line + (chinese ? '' : ' ') + part : part; if (line && PX.measure(next) * scale > w - pad * 2) { out.push(line); line = part; } else line = next; } if (line) out.push(line); } return out; };
@@ -464,7 +574,7 @@ const UI = (() => {
     }
     if (match && (match.state === 'victory' || match.state === 'defeat')) {
       c.fillStyle = 'rgba(4,7,12,.64)'; c.fillRect(0, 0, W, H);
-      const reasons = {time:'Time ran out', beacon:'The beacon fell', 'boss escaped':'A boss escaped', 'mid boss':'Mid boss deadline missed'};
+      const reasons = {beacon:'The beacon fell', 'boss escaped':'A boss escaped', uncleared:'Time up: the boss survived'};
       const lines = [match.state === 'victory' ? 'Victory' : 'Defeat'];
       if (match.state === 'defeat' && reasons[match.failureReason]) lines.push(reasons[match.failureReason]);
       lines.push('Enemies defeated: ' + G.slain, 'Element reactions: ' + (G.elementCombos || 0), 'Reaction damage: ' + Math.round(G.elementDamage || 0));
@@ -475,7 +585,8 @@ const UI = (() => {
       const ry = y + pad * 2 + LH * lines.length, rx = x + pad, rw = w - 2 * pad, hov = over(rx, ry, rw, buttonH);
       plate(rx, ry, rw, buttonH, {bd:COLR.bdHi, bg:hov ? 'rgba(65,48,28,.98)' : COLR.bg});
       text('Play again', x + w / 2, ry + Math.round((buttonH - LH) / 2), COLR.amber, {align:'c'});
-      const b = {id:'restart', x:rx, y:ry, w:rw, h:buttonH, fn:() => location.reload()}; U.btns.length = 0; U.btns.push(b); if (hov) hot = b;
+      const b = {id:'restart', x:rx, y:ry, w:rw, h:buttonH, fn:restartMatch};
+      U.menuRect = {x:0, y:0, w:W, h:H}; U.hud.length = 0; U.btns.length = 0; U.btns.push(b); hot = hov ? b : null;
     }
     if (hot !== U.hotBtn && hot) sfx('uiHover', CAM.x, CAM.z, .5);
     U.hotBtn = hot;

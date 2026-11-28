@@ -1,82 +1,11 @@
 
 Object.assign(G, {
   press: 1, bountyMul: 1, dmgMul: 1, waveKills: 0, waveLeaks: 0, leaks: 0, leakTypes: {}, slowmo: 0, bossDown: false,
-  queue: [], waveT: 0, nextIn: 0, spawning: false, bossWave: false, bossAlive: false, k: 0, phaseT: 0, banner: null, started: false, timeScale: 1, trickle: 0, clearT: 0, paused: false, speed: 1, best: 0, seen: {},
+  queue: [], waveT: 0, nextIn: 0, spawning: false, bossWave: false, bossAlive: false, k: 0, phaseT: 0, banner: null, started: false, timeScale: 1, paused: false, speed: 1, best: 0, seen: {},
 });
 
 function waveNumber() { return G.level * 5 + (G.phase === 'rise' ? 1 : Math.max(1, G.k)); }
-const ROSTER = {
-  skel: [4, 3, 6, .5, 1, 5], rat: [1.7, 5, 9, .2, 2, 3], bat: [4.2, 3, 5, .35, 2, 1.3], ghoul: [5.5, 2, 4, .4, 2, 2],
-  slime: [9.5, 1, 3, .9, 3, 2], spider: [3, 3, 6, .25, 3, 2], scarab: [1.9, 5, 8, .18, 2, 0], knight: [12.5, 1, 3, .5, 4, 2], wolf: [5.5, 2, 4, .35, 4, 1.6], bomber: [6, 1, 2, .8, 4, 1.2],
-  wraith: [9, 1, 3, .7, 5, 1.4], toad: [8, 1, 3, .7, 5, .7], wisp: [2.6, 4, 7, .22, 5, .8], drummer: [13, 1, 1, 1, 6, .9], gargoyle: [11, 1, 3, .6, 6, .9],
-  necro: [18, 1, 1, 1.2, 7, .9], mummy: [15, 1, 2, .9, 7, .9], brute: [32, 1, 1, 2, 8, .7], golem: [40, 1, 1, 2, 8, .7], brood: [30, 1, 1, 2, 9, .6],
-};
-function waveMenu(k, level) {
-  const w = level * 5 + k, bio = G.B.bio, menu = [];
-  for (const ty in ROSTER) {
-    const r = ROSTER[ty], mul = bio.mobs[ty] === undefined ? 1 : bio.mobs[ty], un = Math.min(r[4], bio.early[ty] || 99), wt = r[5] ? r[5] * mul : (bio.mobs[ty] || 0);
-    if (w >= un && wt > 0) menu.push([ty, wt * (w === un && w > 1 ? 2.2 : 1)]);
-  }
-  return menu;
-}
 function bossType() { const b = G.B.bio.boss; return b[Math.floor(G.level / BIOMES.length) % b.length]; }
-function buildWave(k, level) {
-  const q = [], boss = k === 5, lv = 1 + .25 * level;
-  let budget = (34 + 25 * (k - 1)) * lv * G.press * (boss ? .7 : 1), heavy = 0, air = budget * .42;
-  const hpMul = (1 + .13 * (k - 1)) * (1 + .27 * level) * (.85 + .15 * G.press);
-  const menu = waveMenu(k, level), tot = menu.reduce((a, b) => a + b[1], 0);
-  let t = .6;
-  if (boss) q.push({ t: 2.2, type: bossType(), hpMul: (1 + .4 * level) * Math.pow(G.press, .4) });
-  while (budget > 0) {
-    let r = rnd() * tot, type = 'skel'; for (const [ty, w] of menu) { r -= w; if (r <= 0) { type = ty; break; } }
-    let R = ROSTER[type];
-    if (R[0] > budget + 5 || (R[0] >= 30 && heavy >= 1 + (level >> 1)) || (MON[type].fly && air <= 0)) { type = 'skel'; R = ROSTER.skel; }
-    if (R[0] >= 30) heavy++;
-    const n = Math.floor(rr(R[1], R[2] + .999)), gap = R[3];
-    for (let i = 0; i < n && budget > 0; i++) { q.push({ t, type, hpMul }); t += gap * rr(.8, 1.25); budget -= R[0]; if (MON[type].fly) air -= R[0]; }
-    t += rr(1.1, 2.3) * (boss ? 1.5 : 1);
-  }
-  q.sort((a, b) => a.t - b.t);
-  return q;
-}
-function startWave() {
-  G.k = G.k % 5 + 1; G.queue = buildWave(G.k, G.level); if (waveNumber() > G.best) { G.best = waveNumber(); try { localStorage.setItem('cinderwatch.best', '' + G.best); } catch (e) {} } G.waveT = 0; G.spawning = true; G.bossWave = G.k === 5; G.waveKills = 0; G.waveLeaks = 0; G.bossDown = false; G.trickle = 6; G.trickleN = 0;
-  sfx(G.bossWave ? 'hornBoss' : 'horn', G.B.cave.x, G.B.cave.z, 1.1);
-  UI.banner(G.bossWave ? 'Wave ' + waveNumber() + ' · ' + MON[bossType()].name : 'Wave ' + waveNumber(), G.bossWave ? 3.6 : 2.2, G.bossWave);
-}
-function endWave() {
-  const l = G.waveLeaks;
-  if (l === 0) G.press *= 1.17; else if (l >= 6) G.press *= .8; else if (l >= 3) G.press *= .9;
-  if (G.lives <= 6) G.press *= .9;
-  G.press = clamp(G.press, .6, 2.2);
-  G.gold += 24 + 9 * G.k + 10 * G.level;
-}
-function updateWaves(dt) {
-  if (G.phase !== 'play') return;
-  const B = G.B;
-  if (G.spawning) {
-    G.waveT += dt;
-    while (G.queue.length && G.queue[0].t <= G.waveT) {
-      if (G.mons.length > 84) break;
-      const e = G.queue.shift(); spawnMonster(e.type, { hpMul: e.hpMul });
-    }
-    if (!G.queue.length) {
-      G.bossAlive = G.mons.some(m => m.def.boss && !m.dead);
-      if (G.bossWave && G.bossAlive) {
-        G.trickle -= dt;
-        if (G.trickle <= 0 && G.trickleN < 9) { G.trickleN++; G.trickle = rr(3.2, 4.6); const tm = waveMenu(5, G.level).filter(e => ROSTER[e[0]][0] < 13), ty = tm[Math.floor(rnd() * tm.length)][0], n = Math.max(1, Math.min(5, Math.round(8 / ROSTER[ty][0]))), hpMul = (1 + .5) * (1 + .22 * G.level); for (let i = 0; i < n; i++) G.queue.push({ t: G.waveT + i * .4, type: ty, hpMul }); }
-      } else { G.spawning = false; endWave(); G.nextIn = G.bossWave ? -1 : 6.5; G.clearT = 0; }
-    }
-  } else if (G.bossWave) {
-    G.clearT += dt;
-    if (!G.mons.some(m => !m.dead) || G.clearT > 40) { setPhase('clear'); }
-  } else {
-    G.nextIn -= dt;
-    if (G.nextIn <= 0) startWave();
-  }
-  if (G.lives <= 0 && G.phase === 'play') setPhase('defeat');
-}
-function callWaveEarly() { if (G.phase === 'play' && !G.spawning && !G.bossWave && G.nextIn > .4) { G.gold += Math.round(G.nextIn * 3); G.nextIn = .05; return true; } return false; }
 
 function padCoverage(pad, range, air) {
   const B = G.B; let c = 0; const r2 = range * range;
@@ -84,52 +13,79 @@ function padCoverage(pad, range, air) {
   return c;
 }
 function buildTower(pad, kind, byPlayer) {
-  const def = TOWER[kind]; if (pad.tower || G.gold < def.cost[0] || G.phase !== 'play') return null;
+  const def = TOWER[kind]; if (!def || !pad || pad.tower || G.gold < def.cost[0] || G.phase !== 'play' || UI.intro) return null;
   G.gold -= def.cost[0]; UI.goldShown = Math.min(UI.goldShown, G.gold);
   const t = new Tower(pad, kind, G.B.pads.indexOf(pad)); G.towers.push(t); UI.ping(pad.x, pad.y, pad.z, byPlayer); return t;
 }
 function upgradeTower(t, byPlayer) {
-  if (!t || t.lvl >= 2 || t.state !== 'active' || G.phase !== 'play') return false; const c = t.def.cost[t.lvl + 1]; if (G.gold < c) return false;
+  if (!t || !t.alive || t.lvl >= 2 || t.state !== 'active' || G.phase !== 'play' || UI.intro) return false; const c = t.def.cost[t.lvl + 1]; if (G.gold < c) return false;
   G.gold -= c; UI.goldShown = Math.min(UI.goldShown, G.gold); t.upgrade(); UI.ping(t.x, t.y, t.z, byPlayer); return true;
 }
 function sellTower(t) {
-  if (!t || !t.alive || G.phase !== 'play') return false; const refund = Math.round(t.spent * .6);
+  if (!t || !t.alive || G.phase !== 'play' || UI.intro) return false; const refund = Math.round(t.spent * .6);
   G.gold += refund; t.sell(); const i = G.towers.indexOf(t); if (i >= 0) G.towers.splice(i, 1); return true;
 }
 
 const AI = { think: .15, wait: 0, last: '' };
+function aiSite(pad, range, towers) {
+  const B = G.B;
+  let coverage = 0;
+  for (let i = 0; i < B.n; i += 3) {
+    if (dist2(pad.x, pad.z, B.px[i], B.pz[i]) > range * range) continue;
+    // Count both passes of a hairpin. A boss can still be near the middle
+    // of a long road at the deadline, so forward firing lanes are worth more.
+    const progress = i / (B.n - 1);
+    const weight = 1.65 - .75 * Math.abs(progress - .34) - 1.4 * Math.max(0, progress - .55);
+    coverage += weight * PATH_STEP * 3;
+  }
+  const overlap = towers.some(t => t.pad !== pad && dist2(pad.x, pad.z, t.x, t.z) < (range + t.range - 3) ** 2);
+  return coverage / (range * 2) * (overlap ? 1.12 : 1);
+}
+
 function aiThink(dt) {
-  if (G.phase !== 'play' || UI.playerActive()) return;
+  if (G.phase !== 'play' || UI.intro || UI.playerActive()) return;
   AI.think -= dt; if (AI.think > 0) return; AI.think = .5;
   const B = G.B, towers = G.towers.filter(t => t.alive), empty = B.pads.filter(p => !p.tower), N = towers.length;
-  const cnt = { archer: 0, bombard: 0, spire: 0, guard: 0 }; for (const t of towers) cnt[t.kind]++;
-  const ideal = { archer: .36, bombard: .22, spire: .2, guard: .22 };
-  const lt = G.leakTypes; let air = 0, armor = 0, swarm = 0; for (const ty in lt) { const c = MON[ty].cat; if (c === 'air') air += lt[ty]; else if (c === 'armor') armor += lt[ty]; else if (c === 'swarm') swarm += lt[ty]; }
-  const gatePress = sat(G.leaks / 8);
+  const cnt = Object.fromEntries(TOWER_KINDS.map(kind => [kind, 0]));
+  for (const t of towers) cnt[t.kind]++;
+  const pressure = { air: 0, armor: 0, swarm: 0 };
+  function countThreat(type, weight) {
+    const def = MON[type], cat = def.fly ? 'air' : def.armor || def.boss ? 'armor' : def.cat;
+    if (cat in pressure) pressure[cat] += weight;
+  }
+  for (const [type, count] of Object.entries(G.leakTypes)) countThreat(type, Math.min(count, 3) * .15);
+  for (const entry of G.queue.slice(0, 12)) countThreat(entry.type, .15);
+  const air = Math.min(2, pressure.air), armor = Math.min(2, pressure.armor), swarm = Math.min(2, pressure.swarm);
+  const boss = G.match.bossEntity;
+  const counter = boss && !boss.dead && ELEMENT_ORDER.find(key => ELEMENTS[key].beats === boss.element);
+  for (const t of towers) {
+    t.focusSupport = t.kind === 'bombard' || t.kind === 'prism';
+    if (counter && t.kind === 'archer' && t.element !== counter) setTowerElement(t, counter);
+  }
+  const offense = N - cnt.guard - cnt.snare;
+  const role = {
+    archer: (N === 0 ? 4 : 1.55 + .2 * air) / (1 + .65 * cnt.archer),
+    bombard: (N === 0 ? 1 : 2.2 + .18 * swarm) / (1 + 2.5 * cnt.bombard),
+    spire: (1.05 + .17 * air + .08 * swarm) / (1 + cnt.spire),
+    guard: offense < 3 ? 0 : (.63 + .10 * armor) / (1 + 2 * cnt.guard + cnt.snare),
+    snare: offense < 3 ? 0 : (.68 + .13 * swarm) / (1 + 2 * cnt.snare + cnt.guard),
+    prism: (.83 + .29 * armor) / (1 + cnt.prism),
+  };
   const opts = [];
   for (const kind of TOWER_KINDS) {
     const def = TOWER[kind];
-    let need = ideal[kind] * (N + 1.6) - cnt[kind] + .35;
-    if (kind === 'archer') need += air * .2 + (N === 0 ? 1 : 0); if (kind === 'spire') need += air * .12 + armor * .1; if (kind === 'bombard') need += armor * .08 + swarm * .06 + (N >= 2 && cnt.bombard === 0 ? .5 : 0); if (kind === 'guard') need += swarm * .04 + (N >= 1 && cnt.guard === 0 ? .9 : 0);
-    if (need <= 0) continue;
+    if (!role[kind]) continue;
     for (const pad of empty) {
-      const cov = padCoverage(pad, def.range[0]) / (def.range[0] * 2);
-      let sc = need * (.55 + cov * .5);
-      const rel = pad.s / B.L;
-      if (N < 2) sc *= 1 - Math.abs(rel - .42) * .9;
-      sc *= 1 + gatePress * (rel - .5) * .8;
-      let syn = 0;
-      for (const t of towers) { const d = Math.hypot(t.x - pad.x, t.z - pad.z); if (kind === 'guard' && t.kind !== 'guard' && d < t.range + 1.5) syn += .16; if (kind !== 'guard' && t.kind === 'guard' && d < def.range[0] + 1) syn += .2; if (t.kind === kind && d < 6) syn -= .12; }
-      if (kind === 'guard') { sc *= .8 + .5 * rel; for (const t of towers) if (t.kind === 'guard' && Math.abs(t.pad.s - pad.s) < 9) syn -= .5; }
-      sc *= 1 + syn;
+      const sc = role[kind] * aiSite(pad, def.range[0], towers);
       opts.push({ sc, cost: def.cost[0], act: 'build', kind, pad });
     }
   }
   for (const t of towers) {
     if (t.state !== 'active' || t.lvl >= 2) continue;
-    const c = t.def.cost[t.lvl + 1], use = sat(t.recent / 60);
-    let sc = (.5 + use * .9 + (t.lvl === 0 ? .12 : 0)) * (N >= 4 ? 1.25 : .7) * (empty.length === 0 ? 1.6 : 1) * (110 / c);
-    if (t.kind === 'archer') sc *= 1 + air * .06; if (t.kind === 'spire') sc *= 1 + armor * .05;
+    const c = t.def.cost[t.lvl + 1], use = sat(t.dealt / (250 + t.lvl * 700));
+    const gains = { archer: 1.28, bombard: 1.08, spire: .94, prism: .88, guard: .18, snare: .22 };
+    const sc = gains[t.kind] * (.65 + .6 * use) * aiSite(t.pad, t.def.range[t.lvl + 1], towers) *
+      (offense < 2 ? .4 : offense === 2 ? .85 : 1.2) * (t.lvl === 0 ? 1.14 : 1) * (120 / c);
     opts.push({ sc, cost: c, act: 'up', t });
   }
   if (!opts.length) return;
@@ -137,7 +93,7 @@ function aiThink(dt) {
   let pick = opts[0];
   if (pick.cost > G.gold) {
     AI.wait += .5;
-    const aff = opts.find(o => o.cost <= G.gold && o.sc > pick.sc * (AI.wait > 9 ? .45 : .8));
+    const aff = opts.find(o => o.cost <= G.gold && o.sc > pick.sc * (AI.wait > 12 ? .85 : .96));
     if (!aff) return; pick = aff;
   }
   AI.wait = 0;
@@ -185,11 +141,8 @@ function activateBoard(B, lit) {
   FX.groundAt = B.heightAt;
   G.padCov = null;
 }
-function beginBattle(first) {
-  const B = G.B;
-  G.lives = G.maxLives; G.gold = 300 + 80 * G.level; G.bountyMul = 1 + .18 * G.level; G.dmgMul = 1.55 + .2 * G.level; G.press = lerp(G.press, 1, .5); UI.goldShown = G.gold; G.k = 0; G.leaks = 0; G.leakTypes = {}; G.spawning = false; G.bossWave = false; G.nextIn = first ? .9 : 1.6; G.queue = []; AI.think = .15; AI.wait = 0;
-  const n = 4 + Math.min(3, G.level);
-  for (let i = 0; i < n; i++) spawnMonster(i === n - 1 && G.level > 0 ? 'knight' : 'skel', { s: B.cave.s + 2.2 + i * 1.15, lat: rr(-.7, .7), hpMul: 1 + .22 * G.level });
+function resetDefenses() {
+  G.lives = G.maxLives; G.gold = 240; G.bountyMul = .68; G.dmgMul = 1.55 + .2 * G.level; G.press = lerp(G.press, 1, .5); UI.goldShown = G.gold; G.k = 0; G.leaks = 0; G.leakTypes = {}; G.spawning = false; G.bossWave = false; G.nextIn = 0; G.queue = []; AI.think = .15; AI.wait = 0;
   G.phase = 'play'; G.phaseT = 0;
 }
 function updatePhase(dt) {

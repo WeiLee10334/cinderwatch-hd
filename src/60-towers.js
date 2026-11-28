@@ -8,8 +8,10 @@ const TOWER = {
   bombard: { name: 'Bombard', short: 'Bombard', icon: 'bombard', cost: [120, 130, 190], range: [7.4, 8.0, 8.6], minRange: 2.3, dmg: [36, 60, 98], splash: [1.55, 1.8, 2.1], rate: [2.9, 2.7, 2.5], air: false, ground: true, light: [50, 62, 80], desc: ['Slow shells that burst.', 'Ground targets only.'] },
   spire: { name: 'Storm spire', short: 'Spire', icon: 'spire', cost: [110, 120, 180], range: [5.5, 6.0, 6.5], dmg: [17, 25, 35], jumps: [3, 4, 6], rate: [2.3, 2.1, 1.9], slow: [.36, .42, .48], slowT: [1.3, 1.5, 1.7], air: true, ground: true, light: [16, 20, 26], desc: ['Chain lightning that slows.', 'Can hit flyers.'] },
   guard: { name: 'Guard post', short: 'Guards', icon: 'guard', cost: [80, 90, 150], range: [3.4, 3.7, 4.0], n: [2, 3, 3], hp: [62, 90, 135], dmg: [7, 10, 15], rate: [7, 6, 5], air: false, ground: true, light: [55, 70, 90], desc: ['Footmen who block', 'and duel on the road.'] },
+  snare: { name: 'Briar Lodge', short: 'Briar', icon: 'snare', cost: [90, 100, 145], range: [5.1, 5.5, 5.9], dmg: [7, 10, 14], splash: [2.05, 2.4, 2.75], root: [.85, 1.1, 1.35], rate: [3.15, 2.9, 2.65], air: false, ground: true, light: [20, 25, 32], desc: ['Roots a patch of ground.', 'Bosses break free sooner.'] },
+  prism: { name: 'Prism Lance', short: 'Prism', icon: 'prism', cost: [125, 135, 180], range: [8, 8.8, 9.6], dmg: [30, 48, 73], pierce: [2, 3, 4], width: [.36, .40, .44], rate: [2.2, 2, 1.85], air: true, ground: true, light: [22, 29, 37], desc: ['Pierces foes in a line.', 'Can hit flyers.'] },
 };
-const TOWER_KINDS = ['archer', 'bombard', 'spire', 'guard'];
+const TOWER_KINDS = ['archer', 'bombard', 'spire', 'guard', 'snare', 'prism'];
 
 function blueprint(kind, lvl) {
   const pieces = [], mounts = {};
@@ -21,7 +23,7 @@ function blueprint(kind, lvl) {
     for (let i = 1; i < soup.P.length; i += 3) soup.P[i] -= y;
     pieces.push({ id, y, soup });
   }
-  const draw = { archer: archerBlueprint, bombard: bombardBlueprint, spire: spireBlueprint, guard: guardBlueprint }[kind];
+  const draw = { archer: archerBlueprint, bombard: bombardBlueprint, spire: spireBlueprint, guard: guardBlueprint, snare: snareBlueprint, prism: prismBlueprint }[kind];
   draw(piece, mounts, lvl);
   return { pieces, mounts };
 }
@@ -35,13 +37,15 @@ function scaffoldGeo(w, h) {
 }
 
 let TOWER_STUN = false;
-function findTarget(x, z, range, air, ground, minRange = 0) {
+function findTarget(x, z, range, air, ground, minRange = 0, focusSupport = false) {
   if (G.phase !== 'play' || TOWER_STUN) return null;
-  let best = null, bp = -1; const r2 = range * range, m2 = minRange * minRange;
+  let best = null, bp = -1, bestPriority = 0; const r2 = range * range, m2 = minRange * minRange;
   for (const m of G.mons) {
     if (m.dead || m.hp <= 0 || !m.vis) continue; if (m.fly ? !air : !ground) continue;
     const d = dist2(x, z, m.x, m.z); if (d > r2 || d < m2) continue;
-    const sc = m.prog + (m.fly ? 2 : 0) + (m.def.boss ? -.0 : 0); if (sc > bp) { bp = sc; best = m; }
+    const priority = focusSupport ? (m.type === 'drummer' ? 2 : m.type === 'necro' ? 1 : 0) : 0;
+    const sc = m.prog + (m.fly ? 2 : 0);
+    if (priority > bestPriority || (priority === bestPriority && sc > bp)) { bestPriority = priority; bp = sc; best = m; }
   }
   return best;
 }
@@ -61,7 +65,7 @@ class Tower {
     this.element = ELEMENT_ORDER[(G.runeNext || 0) % ELEMENT_ORDER.length]; G.runeNext = (G.runeNext || 0) + 1;
     this.group = new THREE.Group(); this.group.position.set(this.x, this.y, this.z); this.group.rotation.y = this.yaw; R.scene.add(this.group);
     this.pieces = []; this.staticMesh = null; this.scaf = null; this.flame = null; this.flame2 = null; this.archers = []; this.men = []; this.respawn = 0;
-    this.em = { x: this.x, y: this.y + 3, z: this.z, r: 1, g: .56, b: .26, I: 0, range: 13, on: 0, alive: true, seed: rnd() * 50, spot: kind !== 'spire', dx: this.sn, dz: this.cs, fl: 1, _spot: 0 };
+    this.em = { x: this.x, y: this.y + 3, z: this.z, r: 1, g: .56, b: .26, I: 0, range: 13, on: 0, alive: true, seed: rnd() * 50, spot: ['archer', 'bombard', 'guard'].includes(kind), dx: this.sn, dz: this.cs, fl: 1, _spot: 0 };
     LT.emitters[idx] = this.em; pad.tower = this;
     this.gunYaw = 0; this.recoil = 0; this.charge = 0; this.spin = rnd() * 6; this.hover = 0; this.appear = 0;
     this.begin();
@@ -85,6 +89,7 @@ class Tower {
     for (const p of this.pieces) { this.group.remove(p.mesh); p.mesh.geometry.dispose(); } this.pieces.length = 0;
     for (const k of ['staticMesh', 'scaf', 'carriage', 'crystal']) if (this[k]) { this.group.remove(this[k]); this[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); this[k] = null; }
     this.barrel = null; this.core = null; this.shards = null; this.ringG = null;
+    this.briarPatch = null; this.prismBeam = null;
     if (this.cmat) { this.cmat.dispose(); this.cmat = null; }
     removeFlame(this.flame); removeFlame(this.flame2); this.flame = this.flame2 = null; this.em.on = keepLights ? this.em.on * .4 : 0;
     this.archers.length = 0;
@@ -97,7 +102,7 @@ class Tower {
     const mt = this.mounts, lvl = this.lvl, d = this.def;
     if (mt.flame) { const p = this.w(mt.flame, {}); this.flame = addFlame({ x: p.x, y: p.y, z: p.z, size: mt.flameSize, on: 0, layers: mt.flameSize > .7 ? 2 : 1, glow: 1 }); this.em.x = p.x; this.em.y = p.y + .25; this.em.z = p.z; this.em.r = 1; this.em.g = .56; this.em.b = .26; }
     if (mt.flame2) { const p = this.w(mt.flame2, {}); this.flame2 = addFlame({ x: p.x, y: p.y, z: p.z, size: mt.flameSize, on: 0 }); }
-    if (mt.lightAt) { const p = this.w(mt.lightAt, {}); this.em.x = p.x; this.em.y = p.y; this.em.z = p.z; this.em.r = .45; this.em.g = .72; this.em.b = 1; }
+    if (mt.lightAt) { const p = this.w(mt.lightAt, {}); this.em.x = p.x; this.em.y = p.y; this.em.z = p.z; [this.em.r, this.em.g, this.em.b] = mt.lightColor || [.45, .72, 1]; }
     this.em.I = d.light[lvl]; this.em.range = this.kind === 'archer' ? 12 : 10.5;
     if (this.kind === 'archer') mt.archers.forEach((a, i) => this.archers.push({ l: a, yaw: this.yaw, draw: 0, cool: .4 + i * .3, e: { scale: .82, ph: 0, mv: 0, atk: -1, bow: true, draw: 0, pitch: 0, tint: [1, .9, .7], x: 0, y: 0, z: 0, yaw: 0, flash: 0 } }));
     if (this.kind === 'bombard') this.makeGun();
@@ -200,11 +205,13 @@ class Tower {
     if (this.kind === 'archer') this.updArcher(dt, d, lvl);
     else if (this.kind === 'bombard') this.updBombard(dt, d, lvl);
     else if (this.kind === 'spire') this.updSpire(dt, d, lvl);
+    else if (this.kind === 'snare') this.updSnare(dt, d, lvl);
+    else if (this.kind === 'prism') this.updPrism(dt, d, lvl);
     else this.updGuard(dt, d, lvl);
     TOWER_STUN = false;
   }
   updArcher(dt, d, lvl) {
-    const tgt = findTarget(this.x, this.z, d.range[lvl], true, true);
+    const tgt = findTarget(this.x, this.z, d.range[lvl], true, true, 0, this.focusSupport);
     for (const a of this.archers) {
       const p = this.w(a.l, _ap), e = a.e; e.x = p.x; e.y = p.y - (1 - easeOut(this.appear)) * .5; e.z = p.z; e.scale = .82 * (.3 + .7 * this.appear);
       a.cool -= dt;
@@ -224,7 +231,7 @@ class Tower {
     }
   }
   updBombard(dt, d, lvl) {
-    const tgt = findTarget(this.x, this.z, d.range[lvl], false, true, d.minRange);
+    const tgt = findTarget(this.x, this.z, d.range[lvl], false, true, d.minRange, this.focusSupport);
     this.recoil = Math.max(0, this.recoil - dt * 1.6);
     let aligned = false;
     if (tgt) {
@@ -251,7 +258,7 @@ class Tower {
     if (this.cool > 0 && this.cool < 1.2 && rnd() < dt * 5) { this.carriage.updateMatrixWorld(true); const mz = _tv.set(0, 0, this.mounts.gunLen - .2).applyMatrix4(this.barrel.matrixWorld); fxSmoke(mz.x, mz.y, mz.z, rr(-.1, .1), rr(.3, .6), rr(-.1, .1), 1.2, .18, .35, .3, .3, .3, .22, { drag: 1 }); }
   }
   updSpire(dt, d, lvl) {
-    const tgt = findTarget(this.x, this.z, d.range[lvl], true, true);
+    const tgt = findTarget(this.x, this.z, d.range[lvl], true, true, 0, this.focusSupport);
     const was = this.charge;
     this.charge = tgt ? Math.min(1, this.charge + dt / d.rate[lvl]) : Math.max(0, this.charge - dt * .25);
     if (was < .68 && this.charge >= .68 && tgt) sfx('charge', this.x, this.z, .5);
@@ -280,6 +287,81 @@ class Tower {
       lightFlash(tgt.x, tgt.y + 1.2, tgt.z, 0x9fd0ff, 520, .22, 16); lightFlash(cp.x, cp.y, cp.z, 0x9fd0ff, 300, .18, 12);
       sfx('zap', this.x, this.z, 1, lvl / 2); FX.shake = Math.min(1, FX.shake + .08);
     }
+  }
+  updSnare(dt, d, lvl) {
+    const tgt = this.cool <= 0 && findTarget(this.x, this.z, d.range[lvl], false, true, 0, this.focusSupport);
+    if (tgt) {
+      this.cool = d.rate[lvl];
+      const x = tgt.x, z = tgt.z, y = G.B.heightAt(x, z) + .09, radius = d.splash[lvl], duration = d.root[lvl];
+      this.briarPatch = { x, y, z, radius, age: 0, duration };
+      fxTimed(8, x, y, z, radius * 2.25, radius * 2.25, .53, 2.1, .64, .9, duration, { ground: true });
+      fxTimed(5, this.em.x, this.em.y, this.em.z, .9, .9, .8, 2.6, .63, .85, .22);
+      sfx('arrowHit', x, z, .72, .3);
+      // Fix the original group before collateral effects can create split enemies.
+      const targets = G.mons.filter(m => !m.dead && m.hp > 0 && m.vis && !m.fly && dist2(x, z, m.x, m.z) <= (radius + m.rad) ** 2);
+      for (const m of targets) {
+        if (m.dead || m.hp <= 0 || (G.match && G.match.state !== 'combat')) continue;
+        if (G.t >= (m.briarReadyAt || 0)) {
+          slowMonster(m, 1, duration);
+          m.briarReadyAt = G.t + duration + 1;
+        }
+        hitMonster(m, d.dmg[lvl], 'thorn', 0, 0, this);
+      }
+    }
+    const patch = this.briarPatch;
+    if (!patch) return;
+    patch.age += dt;
+    const u = patch.age / patch.duration;
+    if (u >= 1) { this.briarPatch = null; return; }
+    const lift = Math.min(1, u * 7, (1 - u) * 5);
+    for (let i = 0; i < 5; i++) {
+      const a = i * TAU / 5 + this.yaw, r = patch.radius, x = patch.x, y = patch.y, z = patch.z;
+      const bx = x + r * .8 * Math.cos(a + .23), bz = z + r * .8 * Math.sin(a + .23), by = y + .65 * lift;
+      FX.segs.push(x + r * Math.cos(a), y, z + r * Math.sin(a), .085, bx, by, bz, .061, .40, 1.45, .36, lift);
+      FX.segs.push(bx, by, bz, .061, x + r * .53 * Math.cos(a + .41), by + .16 * lift, z + r * .53 * Math.sin(a + .41), .008, .89, 2.3, .46, lift);
+    }
+  }
+  updPrism(dt, d, lvl) {
+    const range = d.range[lvl], tgt = this.cool <= 0 && findTarget(this.x, this.z, range, true, true, 0, this.focusSupport);
+    if (tgt) {
+      this.cool = d.rate[lvl];
+      const x = this.em.x, y = this.em.y, z = this.em.z;
+      const distance = Math.hypot(tgt.x - x, tgt.z - z) || .001;
+      const dx = (tgt.x - x) / distance, dz = (tgt.z - z) / distance, slope = (tgt.y + tgt.hitH - y) / distance;
+      const hits = [];
+      for (const m of G.mons) {
+        if (m.dead || m.hp <= 0 || !m.vis) continue;
+        const rx = m.x - x, rz = m.z - z, along = rx * dx + rz * dz;
+        if (along < 0 || rx * rx + rz * rz > range * range) continue;
+        const width = d.width[lvl] + m.rad, elevation = m.y + m.hitH - (y + slope * along);
+        if (Math.abs(rx * dz - rz * dx) <= width && Math.abs(elevation) <= width + m.hitH * .5) hits.push({ m, along });
+      }
+      hits.sort((a, b) => a.along - b.along);
+      const count = Math.min(hits.length, d.pierce[lvl]);
+      if (count) {
+        if (this.focusSupport && (tgt.type === 'drummer' || tgt.type === 'necro')) {
+          const focused = hits.findIndex(hit => hit.m === tgt);
+          if (focused >= count) hits[count - 1] = hits[focused];
+        }
+        const end = hits[count - 1].along;
+        this.prismBeam = { x, y, z, endX: x + dx * end, endY: y + slope * end, endZ: z + dz * end, age: 0 };
+        fxTimed(5, x, y, z, 1.2, 1.2, 2.7, 1.4, 3.5, .95, .22);
+        sfx('zap', x, z, .82, .7);
+        for (let i = 0; i < count; i++) {
+          const { m } = hits[i];
+          if (m.dead || m.hp <= 0 || (G.match && G.match.state !== 'combat')) continue;
+          fxTimed(5, m.x, m.y + m.hitH, m.z, .85, .85, 2.6, 1.2, 3.7, .9, .18);
+          hitMonster(m, d.dmg[lvl] * .82 ** i, 'prism', 0, 0, this);
+        }
+      }
+    }
+    const beam = this.prismBeam;
+    if (!beam) return;
+    beam.age += dt;
+    const strength = 1 - beam.age / .23;
+    if (strength <= 0) { this.prismBeam = null; return; }
+    FX.segs.push(beam.x, beam.y, beam.z, .22 * strength, beam.endX, beam.endY, beam.endZ, .15 * strength, 1.8, .68, 3.3, strength);
+    FX.segs.push(beam.x, beam.y, beam.z, .08 * strength, beam.endX, beam.endY, beam.endZ, .04 * strength, 3.9, 3.3, 4.4, strength);
   }
   updGuard(dt, d, lvl) {
     for (let i = this.men.length - 1; i >= 0; i--) if (this.men[i].gone) this.men.splice(i, 1);

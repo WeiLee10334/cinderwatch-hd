@@ -281,3 +281,72 @@ function guardBlueprint(piece, mt, lvl) {
   mt.flame = [x, h + .3 * bs, z]; mt.flameSize = .34 + lvl * .13;
   mt.door = [0, 0, [1.3, 1.4, 1.5][lvl] / 2 + .45]; mt.top = lvl === 2 ? 3.4 : 2.2;
 }
+
+function snareBlueprint(piece, mt, lvl) {
+  const p = TOWER_PALETTE, height = 1.75 + .34 * lvl;
+  const bark = C(0x5e4837), moss = C(0x4a6945), leaf = C(0x7caf5b), sap = C(0xc5f188);
+  piece('moss bed', S => {
+    towerTurning(S, [[0, .86], [.08, 1.05], [.19, 1.09], [.3, .88], [.34, 0]], moss, L_MASON, { n: 12 });
+    for (let i = 0; i < 6; i++) {
+      const a = i * TAU / 6;
+      towerSpar(S, [towerPolar(a, 1.18, .08), towerPolar(a + .13, .78, .26), towerPolar(a + .4, .39, .68)],
+        [.025, .12, .18], bark, L_WOOD);
+    }
+  });
+  piece('thorn bower', S => {
+    for (let i = 0; i < 4; i++) {
+      const a = i * TAU / 4, h = height * (i % 2 ? .87 : 1);
+      const stem = [towerPolar(a, .49, .22), towerPolar(a + .08, .28, h * .40), towerPolar(a + .44, .55, h * .68),
+        towerPolar(a + .83, .77, h * .85), towerPolar(a + 1.12, .59, h), towerPolar(a + 1.26, .41, h + .13)];
+      towerSpar(S, stem, [.23, .2, .14, .10, .057, .008], i % 2 ? bark : p.oak, L_WOOD, 8);
+      S.seg(stem[2], towerPolar(a + .34, .84, h * .82), .09, .006, p.paleOak, { l: L_WOOD, n: 5 });
+      S.seg(stem[3], towerPolar(a + .68, .91, h + .06), .073, .004, p.paleOak, { l: L_WOOD, n: 5 });
+      for (let j = 0; j < 2 + lvl; j++) {
+        const b = a + .58 + j * .15, pos = towerPolar(b, .69, h * .77 + .09 * j);
+        S.ico(.20, ...pos, j % 2 ? leaf : moss, { d: 0, sc: [1.25, .45, .83], r: [.27, -b, .35], jit: .02 });
+      }
+    }
+  });
+  piece('seed lanterns', S => {
+    S.sph(.32, 0, height * .65, 0, moss, { sc: [1, 1.6, 1], w: 8, h: 6 });
+    for (let i = 0; i < 3 + lvl; i++) {
+      const a = i * TAU / (3 + lvl);
+      const bud = towerPolar(a, .28, height * .69 + .05 * Math.sin(2 * a));
+      S.sph(.16, ...bud, sap, { sc: [.72, 1.8, .72], w: 7, h: 5, emis: .58, jit: 0 });
+    }
+  });
+  mt.lightAt = [0, height * .69, 0]; mt.lightColor = [.55, 1, .30]; mt.top = height + .17;
+}
+
+function prismBlueprint(piece, mt, lvl) {
+  const p = TOWER_PALETTE, lens = 1.65 + .34 * lvl, violet = C(0x9873e3), pearl = C(0xf3e4ff);
+  piece('observatory steps', S => {
+    towerTurning(S, [[0, .95], [.07, 1.13], [.20, 1.13], [.24, .94], [.35, .94], [.39, .78], [.39, 0]],
+      p.limestone, L_MASON, { n: 8 });
+    towerTurning(S, [[.38, .69], [.5, .7], [.58, .53], [.58, 0]], p.gunmetal, L_METAL, { n: 8 });
+  });
+  piece('optical frame', S => {
+    for (const s of [-1, 1]) {
+      const path = [[.76 * s, .23, 0], [.69 * s, .61, 0], [.42 * s, lens * .7, 0],
+        [.65 * s, lens, 0], [.62 * s, lens + .37, 0], [.42 * s, lens + .57, 0]];
+      towerSpar(S, path, [.29, .25, .17, .16, .12, .035], p.porcelain, L_MASON, 8);
+      towerSpar(S, path.map(([x, y, z]) => [x, y, z + .13]), [.075, .09, .065, .045, .04, .012], p.brass, L_METAL, 6);
+    }
+    towerRim(S, 0, lens, 0, .54, p.brass, .11, [0, 0, 0]);
+  });
+  piece('split diamond', S => {
+    const count = 6, tip = [0, lens + .81, 0], tail = [0, lens - .67, 0];
+    for (let i = 0; i < count; i++) {
+      const a = (i + .5) * TAU / count, b = a + TAU / count;
+      const u = towerPolar(a, .41, lens), v = towerPolar(b, .41, lens);
+      S.tri(u, tip, v, i % 3 ? violet : pearl, L_PLAIN, .20, { emis: .46 });
+      S.tri(tail, u, v, i % 2 ? p.indigo : violet, L_PLAIN, .24, { emis: .22 });
+    }
+    for (let i = 0; i < lvl; i++) {
+      const s = i ? 1 : -1, x = .79 * s, y = lens - .20;
+      S.seg([.56 * s, lens - .38, .02], [x, y, .02], .07, .06, p.brass, { l: L_METAL, n: 6 });
+      S.ico(.18, x, y + .17, .02, violet, { d: 0, sc: [.79, 1.95, .79], emis: .35, jit: 0 });
+    }
+  });
+  mt.lightAt = [0, lens, 0]; mt.lightColor = [.82, .51, 1]; mt.top = lens + .81;
+}
