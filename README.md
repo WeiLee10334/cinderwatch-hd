@@ -4,7 +4,7 @@
 
 以 [kevintngo 的 Cinderwatch](https://github.com/kevintngo/cinderwatch) 改作的瀏覽器 3D 塔防遊戲。每場戰局分成三個階段，須在 3 分鐘倒數結束前守住烽火並擊敗最終首領。第二階段有中型首領，必須在該階段顯示的時限內擊敗。第一階段結束時，尚存敵人會撤退。
 
-階段之間有 15 秒整備時間，計入三分鐘倒數。整備時可選擇一項獎勵：金幣 +120、全塔傷害 +20%，或恢復最多 5 點生命；玩家未選擇時會自動選取。暫停遊戲或切換到背景分頁時，戰局與倒數暫停。
+階段之間有 15 秒整備時間，計入三分鐘倒數。整備時可選擇一項獎勵：金幣 +120、全塔傷害 +20%，或恢復最多 5 點生命；玩家未選擇時會自動選取。暫停遊戲、開啟五行說明或切換到背景分頁時，戰局與倒數暫停。
 
 ## 五行玩法
 
@@ -50,7 +50,7 @@ node --test tests/match-timeline.test.cjs tests/element-gameplay.test.cjs
 
 ## English
 
-[Play Cinderwatch HD](https://weilee10334.github.io/cinderwatch-hd/). Defend the beacon through three stages and defeat the final boss within three minutes. Two 15-second preparation breaks count toward the clock; defeat the mid boss before its stage deadline. Select one reward during each break. The match clock pauses while the game is paused or its tab is hidden.
+[Play Cinderwatch HD](https://weilee10334.github.io/cinderwatch-hd/). Defend the beacon through three stages and defeat the final boss within three minutes. Two 15-second preparation breaks count toward the clock; defeat the mid boss before its stage deadline. Select one reward during each break. The match clock pauses while the game is paused, the element guide is open, or its tab is hidden.
 
 Click a built tower to change its rune for free. Chain Wood → Fire → Earth → Metal → Water → Wood on the same enemy to trigger reactions. Enemy colors indicate their elements; countering an element adds 15% damage. Press **H** for the in-game guide, **L** to switch Traditional Chinese/English, **Q** for HD/SD, and **C** to return command to the AI.
 

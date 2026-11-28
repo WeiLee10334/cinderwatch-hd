@@ -6026,7 +6026,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (now - _last < 10.5) return;
   const raw = (now - _last) / 1000, rdt = Math.min(.05, Math.max(.001, raw)); _last = now; R.frameDt = rdt;
-  if (G.paused || document.hidden) { updateCamera(rdt); UI.update(rdt); } else {
+  if (G.paused || UI.guide || document.hidden) { updateCamera(rdt); UI.update(rdt); } else {
     // The match and preparation clocks follow visible, unpaused elapsed time,
     // independently of frame rate, slow motion, or simulation speed.
     if (!document.hidden) updateMatchClock(Math.max(0, raw));
