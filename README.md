@@ -2,21 +2,41 @@
 
 [立即遊玩 / Play now](https://weilee10334.github.io/cinderwatch-hd/)
 
-在五種地形裡指揮烽火守軍。選 **親自防守** 後，點路旁的旗幟建造第一座塔。想先看一局，可以選 **觀看 AI**。開場選單、暫停、戰場指南和背景分頁都會暫停倒數。
+開場左右滑動英雄卡牌，選 **一般** 或 **困難**，再按 **親自防守**。點路旁的旗幟建塔，點可通行的地面調動英雄。也可以選擇純塔防，或讓 AI 指揮。
 
-[觀看中型首領 / Mid boss](https://weilee10334.github.io/cinderwatch-hd/#seed=4&ff=157) · [觀看最終首領 / Final boss](https://weilee10334.github.io/cinderwatch-hd/#seed=4&ff=248)
+想先看首領與護衛如何進場，可以直接開啟 [中型首領・食人魔](https://weilee10334.github.io/cinderwatch-hd/#seed=4&ff=166) 或 [最終首領・骸骨巨人](https://weilee10334.github.io/cinderwatch-hd/#seed=4&ff=266) 的示範戰局。
 
-## 一場怎麼打
+## 關卡與援助
 
-| 階段 | 目標 | 敵軍 |
+每階段以約 90 秒安排戰鬥節奏。戰鬥會持續到場上的目標達成或烽火失守。第一階段需要守過全部敵軍；第二、三階段要在首領走進最後一道城門前擊倒牠。
+
+| 階段 | 敵軍 |
+| --- | --- |
+| 一 | 72 名普通兵，先後試探地面與空中防線。 |
+| 二 | 82 名普通兵先行，兩名重甲騎士與戰鼓兵護送中型首領進場。 |
+| 三 | 102 名普通兵先行，地區首領壓陣。寒霜巨人能震暈附近的塔，蜘蛛女王會孵化蜘蛛。 |
+
+首領是最後一名排定從洞口出發的敵人，召喚物與分裂的小怪另計。首領倒下，剩餘護衛立即撤退。擊倒中型首領後進入整備，擊倒最終首領當下獲勝。普通敵人突破會扣烽火生命；烽火熄滅或活著的首領抵達城門時，戰局結束。
+
+| 難度 | 起始資源 | 戰況 |
 | --- | --- | --- |
-| 一 | 守住烽火 90 秒。提早打完最後一波可提前整備。 | 72 名兵，先後試探地面與空中防線。 |
-| 二 | 在 90 秒內擊倒中型首領。 | 82 名兵先攻，兩名重甲騎士和一名戰鼓兵在首領前出洞。 |
-| 三 | 在 90 秒內擊倒最終首領。 | 102 名兵先攻，首領依地形變化。寒霜巨人能震暈附近的塔，蜘蛛女王會在戰鬥中孵化蜘蛛。 |
+| 一般 | 24 點烽火生命、300 金 | 敵軍較脆弱，擊殺收入較高，適合試英雄與防塔組合。 |
+| 困難 | 16 點烽火生命、235 金 | 敵軍生命較高、行軍較快，建塔與升級的預算較緊。 |
 
-人數按排定的出兵計算，召喚物與分裂的小怪另計。首領是該階段最後一名從洞口出發的敵人。首領一倒，護衛立即撤退。中型首領倒下後進入整備，最終首領倒下時直接獲勝。烽火生命耗盡、首領逃脫或首領階段逾時都會戰敗。
+選角後有 **10 秒開場布防**。先抽一份小補給，可以是金幣、防塔增傷或烽火護盾。趁敵軍還沒出現，可以造塔、移動英雄；準備好就能提早迎戰。
 
-整場最長 5 分鐘，包含兩次各 15 秒的整備。起手有 240 金幣，可用擊殺所得建塔或升級。整備期間沿用手上的金幣和烽火生命。撤退、召喚及分裂出來的小怪不給賞金。
+第一、二階段結束各有 **15 秒整備**。每次都會再抽一份較大的獎勵，烽火受損時也有機會抽到修復。畫面會顯示抽到的效果及數值。三次獎勵種類各不相同；增傷和護盾只持續一個戰鬥階段。正式遊玩時，即使重玩同一張圖，補給也會重新抽。
+
+## 英雄
+
+| 英雄 | 生命 | 適合的任務 |
+| --- | ---: | --- |
+| 先鋒騎士 | 260 | 在咽喉處同時攔住最多三名地面敵人，用劍和盾分擔壓力。 |
+| 法師 | 104 | 隔著前排打擊聚集的地面敵人，法術同時波及周圍。 |
+| 精靈遊俠 | 136 | 迅速換位，在橋側或後段用弓遠射，也能攻擊飛行敵人。 |
+| 雙刃決鬥家 | 158 | 移動最快，適合搶救快被突破的路段。雙刀輪流造成 16、16 點傷害，第三刀交叉重斬造成 36 點傷害。 |
+
+英雄抵達指派的位置後會就地防守。點另一塊可走的地面即可重新部署。陣亡的英雄會在 **10 秒後**於最後一道城門滿血復活。暫停、開啟指南或切到背景分頁時，復活計時也會暫停。四張 900 × 900 選角立繪由 ImageGen 生成，戰場上的模型、雙刀動作、盾牌、法杖與弓以 Three.js 製作。[角色圖與生成提示](assets/heroes/README.md)
 
 ## 六種防塔
 
@@ -52,20 +72,35 @@
 | U / X | 升級／出售所選的塔，出售須確認兩次 |
 | H / Esc | 開啟戰場指南／關閉目前選單 |
 | P / C | 暫停戰局／交回 AI 指揮 |
-| Q / L / M | 切換 HD 或 SD 畫質／繁體中文或英文／靜音 |
+| B / M | 只開關配樂／開關所有聲音 |
+| Q / L | 切換 HD 或 SD 畫質／切換繁體中文或英文 |
 | 滾輪、+、− | 縮放 |
 | 拖曳、方向鍵、WASD | 移動鏡頭 |
 | F 或 0 | 恢復跟隨戰況 |
 
+## 地形配樂與音效
+
+五首立體聲循環配樂各有 16 小節。旋律由 Magenta ImprovRNN 在本機依各地形的動機與和弦生成，再用 GeneralUser GS 樂器音色編曲。荊棘塔、稜光塔、火炮及五種首領進場提示，使用原創聲響素材、NVIDIA BigVGAN-v2 波形生成和短促的撞擊聲混音。遊戲只載入已製作的音檔，玩家裝置可離線播放。[Magenta 模型](https://github.com/magenta/magenta-js/blob/master/music/checkpoints/README.md) · [GeneralUser GS](https://www.schristiancollins.com/generaluser.php) · [BigVGAN-v2](https://huggingface.co/nvidia/bigvgan_v2_22khz_80band_256x)
+
+| 地形 | 配樂 | 試聽 |
+| --- | --- | --- |
+| 灰燼山道 · Ashen Pass | 法國號與大提琴輪奏，撥弦帶著守夜隊伍前進。 | [守橋夜巡 / Ash Bridge Watch](assets/audio/music/ashen.ogg) |
+| 霜雪之境 · Frostfall | 鋼片琴、長笛與豎琴在弦樂上交錯。 | [冰脊星光 / Frostline Stars](assets/audio/music/frost.ogg) |
+| 泥沼濕地 · Mirefen | 豎笛與木琴錯開拍點，用低音和木質敲擊勾出腳步。 | [蘆葦下的耳語 / Beneath the Reeds](assets/audio/music/fen.ogg) |
+| 熔岩裂谷 · Emberscar | 大提琴、銅管和低鼓帶出較快的行軍節奏。 | [熔爐進軍 / Furnace March](assets/audio/music/ember.ogg) |
+| 暮色沙漠 · Duskmesa | 尼龍弦吉他與排笛輪流帶旋律，下方是錯拍的手鼓。 | [琥珀商道 / The Amber Caravan](assets/audio/music/dunes.ogg) |
+
 ## English
 
-Choose **Take command**, then click or tap a flag to build. **Watch AI** lets you observe a match before taking over. You start with 240 gold. Kills fund construction and upgrades. Each of the three stages allows 90 seconds of combat. Two 15-second building breaks bring the maximum match length to five minutes.
+Swipe through the four hero cards, choose **Normal** or **Hard**, then click **Take command**. Classic mode lets you play with towers alone. Click flags to build and walkable ground to rally your hero. The Vanguard holds three ground troops in place, the Mage deals area damage to ground troops, and the Elf Ranger shoots ground and airborne targets. The Duelist alternates her twin blades, dealing 16, 16 and then 36 damage with a crossing cut. Fallen heroes return at full health at the final gate after 10 active seconds.
 
-Hold the beacon in stage one or finish the last pack early. In stage two, fight through the vanguard and defeat the mid boss. Stage three brings the regional final boss. The three stages schedule 72, 82 and 102 regular troops respectively, plus each boss and any creatures summoned in combat. Two knights and a drummer lead the boss out of the cave. Killing the boss immediately ends its stage and withdraws the surviving troops. Losing the beacon, letting a boss escape or running out of boss-fight time ends the match.
+Three stages are paced around 90 seconds each. Hold the beacon through the first army and defeat the two bosses before they physically reach the final gate. Each boss follows its vanguard and a pair of knights with a drummer. Defeating a boss immediately withdraws the remaining escorts. The mid boss leads into preparation. Defeating the final boss wins the game.
 
-Use **1–6** to select an Archer Tower, Bombard, Storm Spire, Guard Post, Briar Lodge or Prism Lance. A Briar Lodge pins groups of ground enemies under bombardment. A Prism Lance can pierce two to four aligned enemies, including flyers. Each tower has three tiers. Select a ranged tower and press **T** or tap its targeting button to give drummers and necromancers priority. A nearby drummer wards its boss against 25% of direct tower damage. A counter-element rune bypasses the ward.
+Normal starts with 24 lives and 300 gold. Hard starts with 16 lives and 235 gold, with tougher troops and a tighter economy. During the opening 10-second preparation, you receive a small random supply, can build towers and move your hero, and can start the first assault early. Two further 15-second preparation breaks each award a larger supply. Possible rewards include gold, beacon repairs, one stage of bonus tower damage or a temporary shield against ordinary leaks. The three draws give different rewards. Starting another game rerolls the supplies.
 
-Select a built tower to change its rune for free. Chain Wood → Fire → Earth → Metal → Water → Wood on the same enemy within 3.2 seconds to trigger reactions. The counter cycle is Wood → Earth → Water → Fire → Metal → Wood. A counter deals 15% extra damage. Press **H** for the guide, **P** to pause, **L** to switch language, and **Q** for HD/SD.
+Use **1–6** to select an Archer Tower, Bombard, Storm Spire, Guard Post, Briar Lodge or Prism Lance. Each tower has three tiers. **T** switches a selected ranged tower's priority to support troops. A drummer wards a nearby boss against 25% of direct tower damage. A counter-element rune bypasses the ward and deals 15% extra damage. Change runes on built towers for free. The reaction cycle is Wood → Fire → Earth → Metal → Water → Wood, and the counter cycle is Wood → Earth → Water → Fire → Metal → Wood.
+
+All five regions have separate instrumental scores and boss arrival cues. Click the music note or press **B** to mute just the score. **M** controls the entire mix, **H** opens the field guide, **P** pauses and **L** switches languages.
 
 ## 建置與測試 / Build and test
 
@@ -77,6 +112,19 @@ node --test
 使用 Three.js r170 和 WebGL 2 渲染。建置後的根目錄 `index.html` 已包含引擎、遊戲程式和授權，可直接在支援 WebGL 2 的瀏覽器中開啟。GitHub Pages 從 `main` 分支根目錄發布。
 
 The build bundles Three.js r170, game code and licenses into the root `index.html`. It runs offline in a WebGL 2 browser. GitHub Pages serves the root of `main`.
+
+高密度觸控螢幕的繪圖倍率最高為 2 倍，並依幀率調整 3D 解析度。後製重用同一塊畫面緩衝區，次要光源使用較小的陰影貼圖。地形頂點座標保留完整精度，材質欄位使用較小的格式。
+
+### 離線製作音訊 / Reproduce the audio
+
+Game builds need only the checked-in audio. To regenerate the score, use Python with NumPy for the pinned 5.34 MiB ImprovRNN checkpoint, then FluidSynth (tested with 2.6.3), FFmpeg and GeneralUser GS. The renderer exports the middle of a repeated performance to preserve reverb across the loop. The SoundFont used here has SHA-256 `9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe`. [SoundFont author and usage terms](https://www.schristiancollins.com/generaluser.php) · [FluidSynth](https://www.fluidsynth.org/download/)
+
+```powershell
+uv run --with numpy python tools/audio/generate-phrases.py
+uv run --script tools/audio/render-score.py --soundfont "path/to/GeneralUser-GS.sf2"
+```
+
+The eight one-shots use pinned BigVGAN-v2 weights (MIT). The generation script lists the Python dependencies and accepts a local model directory. [Sound design and rendering script](tools/audio/render_fx.py)
 
 ## 來源與授權 / Credits and license
 

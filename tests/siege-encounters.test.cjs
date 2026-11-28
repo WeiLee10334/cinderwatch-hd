@@ -35,6 +35,49 @@ test('ground roots have their own duration, so repeated water fire cannot extend
   const boss={def:{boss:true},slowF:0,slowT:0};
   w.slowMonster(boss,1,1); assert.equal(boss.rootF,.4); assert.equal(boss.rootT,.6);
 });
+
+test('the attack boon boosts direct tower hits once, including footmen, without doubling reactions', () => {
+  const w = battlefield();
+  w.G.match.attackBonus = 15;
+  const foe = { type:'skel', def:{}, hp:1000, flinch:0, mass:1 };
+  const tower = { recent:0, dealt:0 };
+  for (const [kind, owner, expected] of [['sword', tower, 115], ['beam', tower, 115], ['reaction', tower, 100], ['blast', null, 100]]) {
+    const before = foe.hp;
+    w.hitMonster(foe, 100, kind, 0, 0, owner);
+    assert.equal(Math.round(before - foe.hp), expected);
+  }
+});
+
+test('the beacon ward absorbs ordinary leaks up to its capacity and never protects against a living boss', () => {
+  const w = battlefield(), G = w.G;
+  Object.assign(G, { B:{ beacon:{}, gate:{} }, lives:8, leaks:0, waveLeaks:0, leakTypes:{} });
+  Object.assign(w, { LT:{}, UI:{}, rr:()=>0, fxEmbers(){}, fxSmoke(){}, sfx(){},
+    finishMatch(outcome, reason) { G.match.state = outcome; G.match.failureReason = reason; } });
+  G.match.shield = 3;
+  w.leak({ type:'sapper', def:{ lives:2 } });
+  assert.equal(G.match.shield, 1); assert.equal(G.lives, 8);
+  w.leak({ type:'sapper', def:{ lives:2 } });
+  assert.equal(G.match.shield, 0); assert.equal(G.lives, 7);
+  const boss = G.match.bossEntity = { type:'ogre', def:{ lives:5, boss:true }, hp:100 };
+  G.match.shield = 8;
+  w.leak(boss);
+  assert.equal(G.match.failureReason, 'boss escaped');
+  assert.equal(G.lives, 2); assert.equal(boss.dead, true);
+});
+
+test('hard sends the same complete formations with sturdier, faster enemies', () => {
+  const w = battlefield();
+  w.G.B = { L:70, bio:{ key:'ashen' } }; w.bossType = () => 'giant';
+  for (const stage of [1,2,3]) {
+    const normal = w.buildSiegeWave(stage, 'normal'), hard = w.buildSiegeWave(stage, 'hard');
+    assert.equal(normal.length, hard.length);
+    for (let i = 0; i < normal.length; i++) {
+      assert.equal(hard[i].type, normal[i].type);
+      assert.ok(hard[i].hpMul > normal[i].hpMul);
+      assert.ok(hard[i].spdMul > normal[i].spdMul);
+    }
+  }
+});
 test('every region sends a vanguard before its escorted boss, who is last in the queue', () => {
   const w=battlefield();
   for (const [key,boss] of [['ashen','giant'],['frost','jotun'],['fen','queen'],['ember','colossus'],['dunes','king']]) {

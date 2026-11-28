@@ -13,23 +13,33 @@ const SIEGE_PACE = [
   { hp: 1.24, speed: 1.32 },
 ];
 
-function buildSiegeWave(stage) {
+const SIEGE_DIFFICULTIES = {
+  normal: { lives: 24, gold: 300, bounty: .75, troopHp: .82, bossHp: .84, marchSpeed: .94,
+    opening: { gold: [12, 22], power: [5, 8], ward: [1, 2] },
+    rewards: { gold: [28, 48], repair: [3, 5], power: [10, 16], ward: [2, 4] } },
+  hard: { lives: 16, gold: 235, bounty: .65, troopHp: 1.08, bossHp: 1.12, marchSpeed: 1.05,
+    opening: { gold: [8, 16], power: [3, 6], ward: [1, 1] },
+    rewards: { gold: [18, 34], repair: [2, 4], power: [7, 12], ward: [1, 3] } },
+};
+
+function buildSiegeWave(stage, difficulty = 'normal') {
   const troops = [], pace = SIEGE_PACE[stage - 1];
+  const rules = SIEGE_DIFFICULTIES[difficulty], troopHp = pace.hp * rules.troopHp;
   const host = SIEGE_HOSTS[G.B.bio.key];
   function send(at, type, count, interval, sprint = 1) {
     for (let i = 0; i < count; i++) {
-      troops.push({ t: at + i * interval, type, hpMul: pace.hp, spdMul: pace.speed * sprint });
+      troops.push({ t: at + i * interval, type, hpMul: troopHp, spdMul: pace.speed * sprint * rules.marchSpeed });
     }
   }
 
   function sendBoss(at, type, rank, hpMul) {
     // Long roads should bring the boss into tower range on time as well. Its guards
     // match its world speed, so they are still alongside it when it reaches the player.
-    const march = Math.max(MON[type].spd * 1.18, (G.B.L - 1) / 49);
+    const march = Math.max(MON[type].spd * 1.18, (G.B.L - 1) / 49) * rules.marchSpeed;
     for (const [lead, escort] of [[2.25, 'knight'], [1.45, 'knight'], [.7, 'drummer']]) {
-      troops.push({ t: at - lead, type: escort, hpMul: pace.hp, spdMul: march / MON[escort].spd });
+      troops.push({ t: at - lead, type: escort, hpMul: troopHp, spdMul: march / MON[escort].spd });
     }
-    troops.push({ t: at, type, hpMul, spdMul: march / MON[type].spd, boss: rank });
+    troops.push({ t: at, type, hpMul: hpMul * rules.bossHp, spdMul: march / MON[type].spd, boss: rank });
   }
 
   if (stage === 1) {
@@ -99,5 +109,8 @@ function buildSiegeWave(stage) {
     send(47, host.specialist, 2, .85);
     sendBoss(51, bossType(), 'final', 1.10);
   }
+  // Spread out the opening probes on boss stages while keeping the main
+  // assault, its drummer and the boss in a single approaching column.
+  if (stage > 1) for (const troop of troops) troop.t += Math.min(troop.t * .4, 8);
   return troops.sort((a, b) => a.t - b.t);
 }

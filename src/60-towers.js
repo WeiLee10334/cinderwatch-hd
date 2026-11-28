@@ -296,7 +296,7 @@ class Tower {
       this.briarPatch = { x, y, z, radius, age: 0, duration };
       fxTimed(8, x, y, z, radius * 2.25, radius * 2.25, .53, 2.1, .64, .9, duration, { ground: true });
       fxTimed(5, this.em.x, this.em.y, this.em.z, .9, .9, .8, 2.6, .63, .85, .22);
-      sfx('arrowHit', x, z, .72, .3);
+      sfx('briar', x, z, .72, .3);
       // Fix the original group before collateral effects can create split enemies.
       const targets = G.mons.filter(m => !m.dead && m.hp > 0 && m.vis && !m.fly && dist2(x, z, m.x, m.z) <= (radius + m.rad) ** 2);
       for (const m of targets) {
@@ -346,7 +346,7 @@ class Tower {
         const end = hits[count - 1].along;
         this.prismBeam = { x, y, z, endX: x + dx * end, endY: y + slope * end, endZ: z + dz * end, age: 0 };
         fxTimed(5, x, y, z, 1.2, 1.2, 2.7, 1.4, 3.5, .95, .22);
-        sfx('zap', x, z, .82, .7);
+        sfx('prism', x, z, .82, .7);
         for (let i = 0; i < count; i++) {
           const { m } = hits[i];
           if (m.dead || m.hp <= 0 || (G.match && G.match.state !== 'combat')) continue;

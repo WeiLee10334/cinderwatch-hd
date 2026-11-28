@@ -21,6 +21,44 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;touch-ac
 #load{position:fixed;left:0;top:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;color:#e8b04a;font:600 20px/1.5 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;pointer-events:none}
 #load small{color:#a79e8a;font-weight:400;font-size:13px;letter-spacing:.02em}
 #safe{position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+#deployment{box-sizing:border-box;width:min(55rem,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:hidden;overscroll-behavior:contain;touch-action:pan-x pan-y;padding:clamp(16px,3vw,30px);border:1px solid #80613b;border-radius:9px;background:linear-gradient(140deg,#292725,#151a20 44%,#14171c);box-shadow:0 18px 100px #040508;color:#f3ebdc;font:15px/1.45 system-ui,"Microsoft JhengHei",sans-serif}
+#deployment[open]{display:flex;flex-flow:column nowrap}
+.deployment-content{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-x pan-y;scrollbar-color:#67563d transparent;scrollbar-width:thin;padding:2px}
+#deployment::backdrop{background:rgba(7,9,14,.66)}
+html:has(#deployment[open]),body:has(#deployment[open]){touch-action:pan-x pan-y}
+#deployment header,.roster-heading,.deployment-actions,.difficulty-options{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#deployment h1{margin:0;color:#ffe5ad;font:600 clamp(25px,4.6vw,38px)/1.1 Georgia,"Noto Serif TC",serif}
+#deployment h2{margin:0;font-size:15px;color:#e6d8bf}
+#deployment p{margin:8px 0 14px}
+#deployment button{cursor:pointer;color:inherit;font:inherit;border:1px solid #645946;border-radius:4px;background:#24282b}
+#deployment button:focus-visible{outline:2px solid #ffdf9a;outline-offset:2px}
+#deployment [data-action=language],#deployment [data-hero=none]{padding:5px 10px;min-height:36px;font-size:13px}
+#deployment button[aria-pressed=true]{border-color:#e7b86a;color:#ffe2a2;background:#443826}
+.roster-heading{margin:16px 0 8px}
+.hero-options{--card-width:clamp(204px,32vw,285px);--gap:12px;display:flex;gap:var(--gap);width:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;touch-action:pan-x pan-y;scrollbar-width:none;padding:3px 0}
+.hero-options::-webkit-scrollbar{display:none}
+.hero-options::before,.hero-options::after{content:"";flex:0 0 max(0px,calc((100% - var(--card-width))/2 - var(--gap)))}
+#deployment .hero-card{box-sizing:border-box;flex:0 0 var(--card-width);scroll-snap-align:center;padding:0;display:flex;flex-direction:column;min-width:0;position:relative;overflow:hidden;background:#191d20;text-align:left}
+.hero-card[aria-pressed=false]{opacity:.73;transform:scale(.94)}
+@media(prefers-reduced-motion:no-preference){.hero-card{transition:opacity .18s,transform .18s,border-color .18s}}
+.hero-card img{width:100%;height:clamp(165px,30vh,275px);object-fit:cover;object-position:50% 3%;display:block;pointer-events:none}
+.hero-card span{display:block;align-self:stretch;padding:7px 9px 0;font-weight:650;line-height:1.15}
+.hero-card small{display:block;padding:3px 9px 7px;color:#c8bfad;font-size:12px;line-height:1.15}
+@media(pointer:fine){.hero-card::before{content:attr(aria-keyshortcuts);position:absolute;right:8px;bottom:8px;font:12px/1 monospace;color:#d2c8b4}}
+.hero-card[aria-pressed=true]::after{content:"✓";position:absolute;top:6px;right:6px;width:20px;height:20px;text-align:center;border-radius:50%;background:#f3c878;color:#201a12;font:bold 14px/20px system-ui}
+.roster-nav{display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0 0}
+#deployment .roster-nav button{width:44px;height:38px;padding:0;font:24px/1 system-ui}
+.roster-nav output{min-width:4em;text-align:center;font-variant-numeric:tabular-nums;color:#e7c89a}
+#deployment .hero-details{min-height:1.5em;margin:7px 0;color:#dfd4bf}
+.difficulty-block{margin-top:12px;padding-top:10px;border-top:1px solid #514636}
+.difficulty-options{gap:3px}
+#deployment .difficulty-options button{padding:5px 13px;min-height:36px}
+#deployment .difficulty-copy{margin:5px 0;color:#bdbaa9;font-size:13px}
+#deployment .briefing{margin:14px 0;color:#d9d6cb}
+.deployment-actions{flex:none;margin-top:8px;padding-top:8px;border-top:1px solid #514636}
+#deployment .deployment-actions button{flex:1;min-height:44px;padding:8px 12px;font-weight:650}
+#deployment [data-action=play]{background:#e7b469;color:#21190f;border-color:#f8d398}
+@media(max-width:600px){#deployment{font-size:14px}.hero-options{--card-width:clamp(162px,58vw,280px);--gap:8px}.hero-card img{height:clamp(145px,28dvh,240px)}.deployment-actions{gap:7px}.roster-heading{margin-top:10px}}
 </style>
 </head>
 <body>
@@ -28,6 +66,28 @@ canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;touch-ac
 <canvas id="hud"></canvas>
 <div id="safe"></div>
 <div id="load">Cinderwatch<br><small>Lighting the beacon</small></div>
+<dialog id="deployment" aria-labelledby="deployment-title">
+  <div class="deployment-content">
+  <header><h1 id="deployment-title" data-copy="Defend the beacon"></h1><button type="button" data-action="language"></button></header>
+  <section aria-labelledby="hero-heading">
+    <div class="roster-heading"><h2 id="hero-heading" data-copy="Choose a hero"></h2><button type="button" data-hero="none" aria-pressed="false" aria-keyshortcuts="0" data-copy="Classic · no hero"></button></div>
+    <div class="hero-options">
+      <button type="button" class="hero-card" data-hero="vanguard" aria-pressed="true" aria-keyshortcuts="1"><img alt=""><span data-copy="Vanguard"></span><small data-copy="Shield and sword"></small></button>
+      <button type="button" class="hero-card" data-hero="mage" aria-pressed="false" aria-keyshortcuts="2"><img alt=""><span data-copy="Mage"></span><small data-copy="Area magic"></small></button>
+      <button type="button" class="hero-card" data-hero="ranger" aria-pressed="false" aria-keyshortcuts="3"><img alt=""><span data-copy="Elf ranger"></span><small data-copy="Air and ground"></small></button>
+      <button type="button" class="hero-card" data-hero="duelist" aria-pressed="false" aria-keyshortcuts="4"><img alt=""><span data-copy="Duelist"></span><small data-copy="Blade combo"></small></button>
+    </div>
+    <div class="roster-nav"><button type="button" data-action="prev" data-aria="Previous hero">‹</button><output aria-live="off">1 / 4</output><button type="button" data-action="next" data-aria="Next hero">›</button></div>
+    <p class="hero-details" aria-live="polite"></p>
+  </section>
+  <section class="difficulty-block" aria-labelledby="difficulty-heading">
+    <div class="roster-heading"><h2 id="difficulty-heading" data-copy="Difficulty"></h2><div class="difficulty-options"><button type="button" data-difficulty="normal" aria-pressed="true" data-copy="Normal"></button><button type="button" data-difficulty="hard" aria-pressed="false" data-copy="Hard"></button></div></div>
+    <p class="difficulty-copy" aria-live="polite"></p>
+  </section>
+  <p class="briefing"></p>
+  </div>
+  <div class="deployment-actions"><button type="button" data-action="play" data-copy="Take command"></button><button type="button" data-action="watch" data-copy="Watch AI"></button></div>
+</dialog>
 <script>/*__THREE__*/</script>
 <script>/*__GAME__*/</script>
 </body>

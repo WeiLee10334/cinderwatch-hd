@@ -114,7 +114,8 @@ void main(){
     float sd = texture2D(tDepth, tc).x, sc = cocAt(sd);
     if (sd > dc) sc = clamp(sc, 0.0, cc * 2.0);
     float m = smoothstep(rad - 0.5, rad + 0.5, sc);
-    col += mix(col / tot, texture2D(tColor, tc).rgb, m); tot += 1.0;
+    vec2 texelCenter = (floor(tc / uPx) + 0.5) * uPx;
+    col += mix(col / tot, texture2D(tColor, texelCenter).rgb, m); tot += 1.0;
     rad += 1.35 / rad; if (rad > uDof.w) break;
   }
   gl_FragColor = vec4(col / tot, 1.0);
@@ -159,7 +160,7 @@ void main(){
   c = pow(c, vec3(1.0 / 2.2)) * uGrade.w;
   float b = bayer8(gl_FragCoord.xy + uDither);
   c = floor(c * uBloom.z + b) / uBloom.z;
-  gl_FragColor = vec4(c, 1.0);
+  gl_FragColor = vec4(floor(clamp(c, 0.0, 1.0) * 255.0 + 0.5) / 255.0, 1.0);
 }`, {
     tColor: { value: null }, tBloomA: { value: null }, tBloomB: { value: null },
     uGrade: { value: new THREE.Vector4(1.0, 0.92, 0.55, 1.0) }, uBloom: { value: new THREE.Vector3(0.35, 0.5, 28) },
@@ -197,11 +198,12 @@ void main(){
 }
 
 function resizeRenderer() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const touchDisplay = window.matchMedia('(pointer: coarse)').matches;
+  const dpr = Math.min(window.devicePixelRatio || 1, touchDisplay ? 2 : 3);
   const dw = Math.max(8, Math.floor(window.innerWidth * dpr)), dh = Math.max(8, Math.floor(window.innerHeight * dpr));
   R.dw = dw; R.dh = dh; R.dpr = dpr; R.cssW = dw / dpr; R.cssH = dh / dpr;
   { const el = document.getElementById('safe'), cs = el ? getComputedStyle(el) : null, v = k => cs ? Math.round((parseFloat(cs[k]) || 0) * dpr) : 0; R.safe = [v('paddingLeft'), v('paddingTop'), v('paddingRight'), v('paddingBottom')]; }
-  R.renderer.setSize(dw, dh, false);
+  if (R.canvas.width !== dw || R.canvas.height !== dh) R.renderer.setSize(dw, dh, false);
   const detail = SH.uTexA.value, filter = R.hd ? THREE.LinearFilter : THREE.NearestFilter;
   if (detail && detail.magFilter !== filter) { detail.magFilter = filter; detail.needsUpdate = true; }
   // HD renders up to 1080p (about 2.1 megapixels) before adaptive scaling.
@@ -213,6 +215,10 @@ function resizeRenderer() {
   let iw = Math.max(8, Math.round(dw * ih / dh));
   const maxWidth = R.hd ? 2560 : 1500;
   if (iw > maxWidth) { ih = Math.round(ih * maxWidth / iw); iw = maxWidth; }
+  const hud = document.getElementById('hud');
+  if (hud.width !== dw) hud.width = dw;
+  if (hud.height !== dh) hud.height = dh;
+  if (R.rt.scene && R.iw === iw && R.ih === ih) return;
   R.iw = iw; R.ih = ih;
   for (const k in R.rt) { R.rt[k].dispose(); if (R.rt[k].depthTexture) R.rt[k].depthTexture.dispose(); }
   const mk = (w, h, type, filter, depth) => {
@@ -222,13 +228,12 @@ function resizeRenderer() {
   };
   const HF = THREE.HalfFloatType, NE = THREE.NearestFilter, LI = THREE.LinearFilter;
   R.rt.scene = mk(iw, ih, HF, NE, true);
-  R.rt.atmo = mk(iw, ih, HF, NE, false);
+  // After depth of field, this color target is free for final compositing.
+  R.rt.atmo = mk(iw, ih, HF, LI, false);
   R.rt.dof = mk(iw, ih, HF, LI, false);
   const bw = Math.max(4, iw >> 1), bh = Math.max(4, ih >> 1), cw = Math.max(2, iw >> 2), ch = Math.max(2, ih >> 2);
   R.rt.bA = mk(bw, bh, HF, LI, false); R.rt.bA2 = mk(bw, bh, HF, LI, false);
   R.rt.bB = mk(cw, ch, HF, LI, false); R.rt.bB2 = mk(cw, ch, HF, LI, false);
-  R.rt.final = mk(iw, ih, THREE.UnsignedByteType, LI, false);
-  const hud = document.getElementById('hud'); hud.width = dw; hud.height = dh;
 }
 
 function fsPass(mat, target) {
@@ -268,7 +273,7 @@ function renderFrame() {
   u.tColor.value = T.bB2.texture; u.uDir.value.set(0, 1.6 / T.bB.height); fsPass(M.blur, T.bB);
   u = M.comp.uniforms; u.tColor.value = T.dof.texture; u.tBloomA.value = T.bA.texture; u.tBloomB.value = T.bB.texture;
   u.uGrade.value.x = R.exposure; u.uGrade.value.w = R.fade; u.uBloom.value.set(R.hd ? 0.23 : 0.35, R.hd ? 0.27 : 0.5, R.hd ? 240 : 28); u.uRes.value.set(R.iw, R.ih);
-  fsPass(M.comp, T.final);
-  u = M.up.uniforms; u.uSmooth.value = R.hd; u.uGrain.value = R.hd ? 0.004 : 0.035; u.tColor.value = T.final.texture; u.uTex.value.set(R.iw, R.ih); u.uOut.value.set(R.dw, R.dh); u.uSeed.value = (SH.uTime.value * 60 % 1000) * 7.13;
+  fsPass(M.comp, T.atmo);
+  u = M.up.uniforms; u.uSmooth.value = R.hd; u.uGrain.value = R.hd ? 0.004 : 0.035; u.tColor.value = T.atmo.texture; u.uTex.value.set(R.iw, R.ih); u.uOut.value.set(R.dw, R.dh); u.uSeed.value = (SH.uTime.value * 60 % 1000) * 7.13;
   fsPass(M.up, null);
 }

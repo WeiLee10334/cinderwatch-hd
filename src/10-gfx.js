@@ -358,13 +358,22 @@ class Soup {
     for (let v = 0; v < P.length / 3; v += 3) { sw(P, (v + 1) * 3, (v + 2) * 3, 3); sw(N, (v + 1) * 3, (v + 2) * 3, 3); sw(K, (v + 1) * 3, (v + 2) * 3, 3); sw(U, (v + 1) * 2, (v + 2) * 2, 2); sw(S, (v + 1) * 4, (v + 2) * 4, 4); }
     return this;
   }
-  build() {
+  build(compactSurface = false) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.P), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(this.N), 3));
-    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.K), 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.U), 2));
-    g.setAttribute('aSurf', new THREE.BufferAttribute(new Float32Array(this.S), 4));
+    const field = (values, width) => {
+      if (!compactSurface) return new THREE.BufferAttribute(new Float32Array(values), width);
+      // WebGL 2 reads HALF_FLOAT vertex attributes as ordinary shader floats.
+      // Keep positions at full precision for road picking and caster alignment.
+      const attribute = new THREE.Float16BufferAttribute(values.length, width);
+      const bits = attribute.array, encode = THREE.DataUtils.toHalfFloat;
+      for (let i = 0; i < values.length; i++) bits[i] = encode(values[i]);
+      return attribute;
+    };
+    g.setAttribute('normal', field(this.N, 3));
+    g.setAttribute('color', field(this.K, 3));
+    g.setAttribute('uv', field(this.U, 2));
+    g.setAttribute('aSurf', field(this.S, 4));
     g.computeBoundingSphere(); g.computeBoundingBox();
     return g;
   }

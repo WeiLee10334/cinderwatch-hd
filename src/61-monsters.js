@@ -76,6 +76,7 @@ function bossDrummer(boss) {
 function hitMonster(m, dmg, kind, dx, dz, tower) {
   if (m.dead || m.hp <= 0 || (G.match && G.match.state !== 'combat')) return false;
   const direct = !!tower && kind !== 'element' && kind !== 'reaction';
+  if (direct && G.match && G.match.attackBonus) dmg *= 1 + G.match.attackBonus / 100;
   if (direct && m.def.boss) {
     m.guardedBy = bossDrummer(m);
     if (m.guardedBy && ELEMENTS[tower.element]?.beats !== m.element) dmg *= .75;
@@ -104,6 +105,8 @@ function dropCoins(x, y, z, bounty, n) {
 function blastAround(m, ex) {
   fxExplosion(m.x, m.y + .3, m.z, .62); sfx('explode', m.x, m.z, .8, rnd());
   for (const o of G.mons) { if (o === m || o.dead || o.fly || o.hp <= 0) continue; const d = Math.hypot(o.x - m.x, o.z - m.z); if (d < ex.r + o.rad) hitMonster(o, ex.dmg * (1 - .5 * d / (ex.r + o.rad)), 'blast', (o.x - m.x) / (d || 1), (o.z - m.z) / (d || 1), null); }
+  if (G.hero && !G.hero.dead && dist2(G.hero.x,G.hero.z,m.x,m.z) < ex.r * ex.r)
+    damageHero(ex.men * G.dmgMul * .6);
   for (const f of G.men) { if (f.dead) continue; const d = Math.hypot(f.x - m.x, f.z - m.z); if (d < ex.r) { f.hp -= ex.men * G.dmgMul * .6; f.flash = 1; f.flinch = 1; if (f.hp <= 0) killFootman(f, (f.x - m.x) / (d || 1), (f.z - m.z) / (d || 1)); } }
 }
 function killMonster(m, kind, dx, dz, tower) {
@@ -272,7 +275,9 @@ function strike(a, b, dmg, byMan) {
   else {
     if (big) { fxDust(b.x, b.y + .1, b.z, 10, 1.4, { speed: 3 }); FX.shake = Math.min(1.2, FX.shake + .5); sfx('bossStep', b.x, b.z, 1, 1); fxTimed(4, b.x, b.y + .08, b.z, 4.5, 4.5, 1.2, .9, .6, .5, .35, { ground: true }); }
     const hitList = big ? G.men.filter(f => !f.dead && Math.hypot(f.x - b.x, f.z - b.z) < 1.5) : [b];
+    if (big && G.hero && !G.hero.dead && dist2(G.hero.x,G.hero.z,b.x,b.z)<1.5*1.5) hitList.push(G.hero);
     for (const f of hitList) {
+      if (f===G.hero) { damageHero(dmg); continue; }
       f.hp -= dmg; f.flash = 1; f.flinch = 1;
       if (!f.torch && rnd() < .65) { fxSparks(f.x - dx / l * .2, my, f.z - dz / l * .2, 5, 3.2, 3, 2.3, 1.3, { size: .055, grav: 7 }); if (f === b) sfx('clash', mx, mz, .6, rnd()); } else if (f === b) sfx('slash', mx, mz, .55, rnd());
       if (f.hp <= 0) killFootman(f, dx / l, dz / l);
@@ -415,11 +420,15 @@ function updateBat(m, dt) {
 function leak(m) {
   if (m.dead || (G.match && G.match.state !== 'combat')) return;
   const B = G.B, n = m.def.lives;
-  G.lives = Math.max(0, G.lives - n); G.leaks++; G.waveLeaks++; G.leakTypes[m.type] = (G.leakTypes[m.type] || 0) + n;
+  const absorbed = G.match && !m.def.boss ? Math.min(G.match.shield || 0, n) : 0;
+  if (absorbed) G.match.shield -= absorbed;
+  G.lives = Math.max(0, G.lives - (n - absorbed)); G.leaks++; G.waveLeaks++; G.leakTypes[m.type] = (G.leakTypes[m.type] || 0) + n;
   LT.beaconGutter = 1; UI.hurt = 1;
   if (m.fly) { fxSparks(m.x, m.y, m.z, 14, 5, 3, 1.4, .4); fxSmoke(m.x, m.y, m.z, 0, 1, 0, 1.2, .5, .8, .2, .2, .2, .6); }
   else { for (let i = 0; i < 6; i++) fxSmoke(m.x + rr(-.3, .3), m.y + rr(.2, 1), m.z + rr(-.3, .3), rr(-.4, .4), rr(.2, .8), rr(-.4, .4), rr(.6, 1.2), .5, .7, .05, .05, .07, .7, { drag: 2 }); }
   fxEmbers(B.beacon.x, B.beacon.y, B.beacon.z, 26, .5);
   sfx('leak', B.gate.x, B.gate.z, 1);
   removeMonster(m);
+  if (G.match && m === G.match.bossEntity) finishMatch('defeat', 'boss escaped');
+  else if (G.match && G.lives === 0) finishMatch('defeat', 'beacon');
 }

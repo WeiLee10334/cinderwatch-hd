@@ -1,0 +1,72 @@
+{
+  "ashen": {
+    "chords": ["Dm", "Bb", "F", "C"],
+    "beatsPerPhrase": 8,
+    "phrases": [
+      [{"beat":0.0,"duration":1.0,"pitch":60},{"beat":2.0,"duration":0.5,"pitch":65},{"beat":4.0,"duration":0.75,"pitch":62},{"beat":4.75,"duration":0.25,"pitch":62},{"beat":5.0,"duration":0.75,"pitch":65},{"beat":5.75,"duration":0.25,"pitch":65},{"beat":6.0,"duration":0.75,"pitch":67},{"beat":6.75,"duration":0.25,"pitch":65},{"beat":7.0,"duration":0.75,"pitch":62},{"beat":7.75,"duration":0.25,"pitch":62}],
+      [{"beat":0.0,"duration":0.75,"pitch":67},{"beat":0.75,"duration":0.25,"pitch":65},{"beat":1.0,"duration":0.75,"pitch":65},{"beat":1.75,"duration":0.25,"pitch":65},{"beat":2.0,"duration":1.0,"pitch":62},{"beat":4.0,"duration":3.0,"pitch":70},{"beat":7.0,"duration":1.0,"pitch":67}],
+      [{"beat":0.0,"duration":1.0,"pitch":65},{"beat":1.0,"duration":2.0,"pitch":62},{"beat":4.0,"duration":0.75,"pitch":62},{"beat":4.75,"duration":0.25,"pitch":65},{"beat":5.0,"duration":0.75,"pitch":57},{"beat":5.75,"duration":0.25,"pitch":60},{"beat":6.0,"duration":1.0,"pitch":62},{"beat":7.0,"duration":0.75,"pitch":64},{"beat":7.75,"duration":0.25,"pitch":65}],
+      [{"beat":0.0,"duration":1.0,"pitch":65},{"beat":1.0,"duration":0.75,"pitch":64},{"beat":1.75,"duration":0.25,"pitch":60},{"beat":2.0,"duration":0.75,"pitch":62},{"beat":2.75,"duration":0.25,"pitch":60},{"beat":3.0,"duration":1.0,"pitch":60},{"beat":5.5,"duration":0.5,"pitch":60},{"beat":6.0,"duration":1.0,"pitch":62},{"beat":7.0,"duration":1.0,"pitch":65}],
+      [{"beat":0.0,"duration":1.0,"pitch":64},{"beat":1.0,"duration":1.0,"pitch":62},{"beat":2.0,"duration":1.0,"pitch":62},{"beat":4.0,"duration":1.0,"pitch":62},{"beat":5.0,"duration":1.0,"pitch":62},{"beat":6.0,"duration":1.0,"pitch":60},{"beat":7.0,"duration":1.0,"pitch":62}],
+      [{"beat":1.0,"duration":1.0,"pitch":69},{"beat":2.0,"duration":1.5,"pitch":69},{"beat":3.5,"duration":0.5,"pitch":69},{"beat":4.0,"duration":1.0,"pitch":69},{"beat":5.0,"duration":2.0,"pitch":67},{"beat":7.0,"duration":1.0,"pitch":69}],
+      [{"beat":0.0,"duration":1.0,"pitch":65},{"beat":2.0,"duration":1.0,"pitch":65},{"beat":4.0,"duration":1.0,"pitch":65},{"beat":5.0,"duration":1.0,"pitch":62},{"beat":6.0,"duration":1.0,"pitch":62},{"beat":7.0,"duration":1.0,"pitch":62}],
+      [{"beat":0.0,"duration":1.0,"pitch":62},{"beat":1.0,"duration":2.0,"pitch":60},{"beat":3.0,"duration":1.0,"pitch":60},{"beat":4.0,"duration":1.0,"pitch":60},{"beat":5.0,"duration":1.0,"pitch":57},{"beat":6.0,"duration":1.0,"pitch":57},{"beat":7.0,"duration":1.0,"pitch":58}]
+    ]
+  },
+  "frost": {
+    "chords": ["F#m", "D", "A", "E"],
+    "beatsPerPhrase": 8,
+    "phrases": [
+      [{"beat":0.0,"duration":1.0,"pitch":69},{"beat":2.0,"duration":1.0,"pitch":69},{"beat":3.5,"duration":0.5,"pitch":73},{"beat":4.0,"duration":1.0,"pitch":69},{"beat":6.0,"duration":1.0,"pitch":74},{"beat":7.0,"duration":1.0,"pitch":69}],
+      [{"beat":0.0,"duration":1.0,"pitch":76},{"beat":2.0,"duration":1.0,"pitch":73},{"beat":4.0,"duration":1.0,"pitch":71},{"beat":6.0,"duration":1.0,"pitch":76}],
+      [{"beat":0.0,"duration":1.0,"pitch":73},{"beat":2.0,"duration":1.0,"pitch":73},{"beat":3.0,"duration":1.0,"pitch":76},{"beat":4.0,"duration":1.0,"pitch":74},{"beat":7.0,"duration":1.0,"pitch":73}],
+      [{"beat":0.0,"duration":1.0,"pitch":69},{"beat":2.0,"duration":1.0,"pitch":73},{"beat":3.0,"duration":1.0,"pitch":73},{"beat":4.0,"duration":1.0,"pitch":68},{"beat":6.0,"duration":2.0,"pitch":76}],
+      [{"beat":0.0,"duration":2.0,"pitch":69},{"beat":2.5,"duration":0.5,"pitch":64},{"beat":3.0,"duration":0.5,"pitch":64},{"beat":3.5,"duration":0.5,"pitch":69},{"beat":4.0,"duration":2.0,"pitch":69}],
+      [{"beat":1.5,"duration":0.5,"pitch":73},{"beat":2.0,"duration":1.0,"pitch":73},{"beat":3.0,"duration":1.0,"pitch":73},{"beat":4.0,"duration":0.5,"pitch":73},{"beat":4.5,"duration":0.5,"pitch":71}],
+      [{"beat":0.5,"duration":0.5,"pitch":69},{"beat":1.0,"duration":0.5,"pitch":69},{"beat":1.5,"duration":0.5,"pitch":71},{"beat":2.0,"duration":0.5,"pitch":73},{"beat":2.5,"duration":0.5,"pitch":73},{"beat":3.0,"duration":0.5,"pitch":71},{"beat":3.5,"duration":0.5,"pitch":71},{"beat":4.0,"duration":1.0,"pitch":71}],
+      [{"beat":0.5,"duration":0.5,"pitch":64},{"beat":1.0,"duration":0.5,"pitch":69},{"beat":1.5,"duration":0.5,"pitch":73},{"beat":2.0,"duration":0.5,"pitch":73},{"beat":2.5,"duration":0.5,"pitch":71},{"beat":3.0,"duration":0.5,"pitch":69},{"beat":3.5,"duration":0.5,"pitch":71},{"beat":4.0,"duration":1.0,"pitch":71}]
+    ]
+  },
+  "fen": {
+    "chords": ["Em", "A", "Em", "D"],
+    "beatsPerPhrase": 8,
+    "phrases": [
+      [{"beat":0.0,"duration":1.0,"pitch":71},{"beat":2.0,"duration":1.0,"pitch":71},{"beat":4.0,"duration":1.0,"pitch":69},{"beat":6.0,"duration":1.0,"pitch":66},{"beat":7.25,"duration":0.5,"pitch":59},{"beat":7.75,"duration":0.25,"pitch":57}],
+      [{"beat":0.0,"duration":1.0,"pitch":71},{"beat":4.0,"duration":0.75,"pitch":69},{"beat":4.75,"duration":0.25,"pitch":69},{"beat":5.0,"duration":1.0,"pitch":66},{"beat":7.0,"duration":1.0,"pitch":62}],
+      [{"beat":0.0,"duration":1.0,"pitch":59},{"beat":2.0,"duration":1.0,"pitch":59},{"beat":3.0,"duration":1.0,"pitch":62},{"beat":4.0,"duration":2.0,"pitch":64},{"beat":6.0,"duration":1.0,"pitch":66},{"beat":7.0,"duration":1.0,"pitch":67}],
+      [{"beat":0.0,"duration":1.0,"pitch":69},{"beat":1.0,"duration":1.0,"pitch":69},{"beat":2.0,"duration":1.0,"pitch":66},{"beat":3.0,"duration":1.0,"pitch":69},{"beat":4.0,"duration":1.0,"pitch":69},{"beat":5.0,"duration":1.0,"pitch":62},{"beat":6.0,"duration":1.0,"pitch":57},{"beat":7.0,"duration":1.0,"pitch":59}],
+      [{"beat":0.0,"duration":0.5,"pitch":71},{"beat":1.0,"duration":1.0,"pitch":67},{"beat":4.75,"duration":0.25,"pitch":66},{"beat":5.0,"duration":0.5,"pitch":67},{"beat":5.75,"duration":0.25,"pitch":71},{"beat":6.0,"duration":0.5,"pitch":69},{"beat":7.0,"duration":1.0,"pitch":67}],
+      [{"beat":0.5,"duration":0.5,"pitch":71},{"beat":1.5,"duration":0.5,"pitch":71},{"beat":2.25,"duration":0.25,"pitch":71},{"beat":5.5,"duration":2.5,"pitch":66}],
+      [{"beat":1.5,"duration":0.5,"pitch":67},{"beat":2.5,"duration":1.0,"pitch":67},{"beat":5.5,"duration":1.0,"pitch":73},{"beat":6.5,"duration":1.0,"pitch":73}],
+      [{"beat":0.0,"duration":1.0,"pitch":71},{"beat":1.5,"duration":0.5,"pitch":71},{"beat":3.5,"duration":0.5,"pitch":67},{"beat":5.0,"duration":1.0,"pitch":74},{"beat":6.0,"duration":0.5,"pitch":74},{"beat":7.0,"duration":0.5,"pitch":71},{"beat":7.5,"duration":0.5,"pitch":71}]
+    ]
+  },
+  "ember": {
+    "chords": ["Cm", "Ab", "Fm", "G"],
+    "beatsPerPhrase": 8,
+    "phrases": [
+      [{"beat":0.0,"duration":1.0,"pitch":60},{"beat":1.0,"duration":0.5,"pitch":67},{"beat":3.5,"duration":0.5,"pitch":60},{"beat":4.0,"duration":1.0,"pitch":60},{"beat":5.0,"duration":0.5,"pitch":60},{"beat":5.5,"duration":1.0,"pitch":60},{"beat":7.5,"duration":0.5,"pitch":60}],
+      [{"beat":0.0,"duration":1.0,"pitch":60},{"beat":1.0,"duration":0.5,"pitch":60},{"beat":1.5,"duration":1.0,"pitch":60},{"beat":3.5,"duration":0.5,"pitch":60},{"beat":4.0,"duration":1.0,"pitch":59},{"beat":5.0,"duration":0.5,"pitch":60},{"beat":5.5,"duration":1.5,"pitch":62}],
+      [{"beat":2.5,"duration":0.5,"pitch":60},{"beat":3.0,"duration":0.5,"pitch":63},{"beat":3.5,"duration":0.5,"pitch":67},{"beat":4.0,"duration":1.0,"pitch":68},{"beat":5.0,"duration":0.5,"pitch":68},{"beat":5.5,"duration":0.5,"pitch":68},{"beat":6.0,"duration":1.5,"pitch":68},{"beat":7.5,"duration":0.5,"pitch":72}],
+      [{"beat":0.0,"duration":1.0,"pitch":72},{"beat":1.0,"duration":1.0,"pitch":70},{"beat":2.0,"duration":1.0,"pitch":68},{"beat":3.5,"duration":0.5,"pitch":68},{"beat":4.0,"duration":1.0,"pitch":71},{"beat":5.0,"duration":0.5,"pitch":72},{"beat":5.5,"duration":0.5,"pitch":71},{"beat":6.0,"duration":2.0,"pitch":71}],
+      [{"beat":0.0,"duration":1.0,"pitch":60},{"beat":1.0,"duration":1.0,"pitch":60},{"beat":4.0,"duration":0.5,"pitch":60},{"beat":4.5,"duration":0.5,"pitch":60},{"beat":5.0,"duration":0.5,"pitch":60},{"beat":5.5,"duration":0.5,"pitch":63},{"beat":6.0,"duration":0.5,"pitch":63},{"beat":6.5,"duration":0.5,"pitch":60},{"beat":7.5,"duration":0.5,"pitch":63}],
+      [{"beat":0.0,"duration":0.5,"pitch":62},{"beat":0.5,"duration":0.5,"pitch":60},{"beat":1.0,"duration":2.0,"pitch":60},{"beat":4.0,"duration":0.5,"pitch":55},{"beat":4.5,"duration":0.5,"pitch":60},{"beat":5.0,"duration":0.5,"pitch":59},{"beat":5.5,"duration":0.5,"pitch":55},{"beat":6.0,"duration":1.0,"pitch":55},{"beat":7.0,"duration":1.0,"pitch":55}],
+      [{"beat":0.0,"duration":3.0,"pitch":60},{"beat":4.0,"duration":0.5,"pitch":60},{"beat":4.5,"duration":0.5,"pitch":60},{"beat":5.0,"duration":0.5,"pitch":60},{"beat":5.5,"duration":0.5,"pitch":60},{"beat":6.0,"duration":0.5,"pitch":60},{"beat":6.5,"duration":0.5,"pitch":60},{"beat":7.0,"duration":0.5,"pitch":60},{"beat":7.5,"duration":0.5,"pitch":63}],
+      [{"beat":0.0,"duration":1.0,"pitch":65},{"beat":1.0,"duration":0.5,"pitch":65},{"beat":1.5,"duration":0.5,"pitch":65},{"beat":2.0,"duration":2.0,"pitch":65},{"beat":4.0,"duration":2.0,"pitch":65},{"beat":6.0,"duration":0.5,"pitch":67},{"beat":6.5,"duration":0.5,"pitch":62},{"beat":7.0,"duration":1.0,"pitch":62}]
+    ]
+  },
+  "dunes": {
+    "chords": ["Dm", "Eb", "Gm", "A"],
+    "beatsPerPhrase": 8,
+    "phrases": [
+      [{"beat":0.0,"duration":0.5,"pitch":62},{"beat":0.5,"duration":1.5,"pitch":62},{"beat":2.0,"duration":2.0,"pitch":62},{"beat":5.0,"duration":1.0,"pitch":63},{"beat":6.0,"duration":1.0,"pitch":62},{"beat":7.0,"duration":1.0,"pitch":63}],
+      [{"beat":0.0,"duration":1.0,"pitch":58},{"beat":2.0,"duration":2.0,"pitch":62},{"beat":4.0,"duration":4.0,"pitch":69}],
+      [{"beat":0.0,"duration":4.0,"pitch":69},{"beat":6.0,"duration":1.0,"pitch":63},{"beat":7.0,"duration":1.0,"pitch":62}],
+      [{"beat":0.0,"duration":4.0,"pitch":65},{"beat":6.0,"duration":0.5,"pitch":67},{"beat":6.5,"duration":1.0,"pitch":69},{"beat":7.5,"duration":0.5,"pitch":69}],
+      [{"beat":0.0,"duration":1.5,"pitch":69},{"beat":1.5,"duration":0.5,"pitch":70},{"beat":5.0,"duration":0.5,"pitch":67},{"beat":5.5,"duration":0.5,"pitch":69},{"beat":6.0,"duration":1.0,"pitch":70},{"beat":7.0,"duration":0.5,"pitch":69},{"beat":7.5,"duration":0.5,"pitch":67}],
+      [{"beat":0.0,"duration":2.0,"pitch":67},{"beat":2.0,"duration":2.0,"pitch":67},{"beat":5.0,"duration":1.0,"pitch":69},{"beat":6.0,"duration":1.5,"pitch":69},{"beat":7.5,"duration":0.5,"pitch":67}],
+      [{"beat":0.0,"duration":1.0,"pitch":65},{"beat":1.0,"duration":1.0,"pitch":62},{"beat":2.0,"duration":1.0,"pitch":62},{"beat":5.0,"duration":1.0,"pitch":63},{"beat":6.0,"duration":1.0,"pitch":67},{"beat":7.0,"duration":1.0,"pitch":69}],
+      [{"beat":0.0,"duration":1.5,"pitch":70},{"beat":1.5,"duration":0.5,"pitch":67},{"beat":2.0,"duration":2.0,"pitch":67},{"beat":5.0,"duration":1.0,"pitch":70},{"beat":6.0,"duration":1.0,"pitch":69},{"beat":7.0,"duration":1.0,"pitch":67}]
+    ]
+  }
+}

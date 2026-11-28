@@ -32,8 +32,8 @@ function aiSite(pad, range, towers) {
   let coverage = 0;
   for (let i = 0; i < B.n; i += 3) {
     if (dist2(pad.x, pad.z, B.px[i], B.pz[i]) > range * range) continue;
-    // Count both passes of a hairpin. A boss can still be near the middle
-    // of a long road at the deadline, so forward firing lanes are worth more.
+    // Count both passes of a hairpin. Forward firing lanes give the rest
+    // of the defense another chance to intercept a wounded boss.
     const progress = i / (B.n - 1);
     const weight = 1.65 - .75 * Math.abs(progress - .34) - 1.4 * Math.max(0, progress - .55);
     coverage += weight * PATH_STEP * 3;
@@ -141,8 +141,9 @@ function activateBoard(B, lit) {
   FX.groundAt = B.heightAt;
   G.padCov = null;
 }
-function resetDefenses() {
-  G.lives = G.maxLives; G.gold = 240; G.bountyMul = .68; G.dmgMul = 1.55 + .2 * G.level; G.press = lerp(G.press, 1, .5); UI.goldShown = G.gold; G.k = 0; G.leaks = 0; G.leakTypes = {}; G.spawning = false; G.bossWave = false; G.nextIn = 0; G.queue = []; AI.think = .15; AI.wait = 0;
+function resetDefenses(rules) {
+  G.maxLives = G.lives = rules.lives; G.gold = rules.gold; G.bountyMul = rules.bounty;
+  G.dmgMul = 1.55 + .2 * G.level; G.press = lerp(G.press, 1, .5); UI.goldShown = G.gold; G.k = 0; G.leaks = 0; G.leakTypes = {}; G.spawning = false; G.bossWave = false; G.nextIn = 0; G.queue = []; AI.think = .15; AI.wait = 0;
   G.phase = 'play'; G.phaseT = 0;
 }
 function updatePhase(dt) {
@@ -180,6 +181,6 @@ function updatePhase(dt) {
     }
     if (done && !B.igniteAt) { B.igniteAt = t + .25; }
     if (B.igniteAt && t > B.igniteAt && !B.lit) { B.lit = true; sfx('ignite', B.beacon.x, B.beacon.z, 1.3, 1); lightFlash(B.beacon.x, B.beacon.y + 1, B.beacon.z, 0xffa050, 2600, .7, 60); fxEmbers(B.beacon.x, B.beacon.y, B.beacon.z, 50, .6); FX.shake = .5; }
-    if (B.lit && t > B.igniteAt + .7) { setBoardCasting(B, false); beginBattle(false); }
+    if (B.lit && t > B.igniteAt + .7) { setBoardCasting(B, false); beginBattle(); beginOpeningPreparation(); }
   }
 }

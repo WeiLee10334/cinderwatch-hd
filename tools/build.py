@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
+import base64
 import glob
+import json
+from pathlib import Path
 import os
 import sys
 
@@ -26,8 +29,32 @@ def three_classic():
     return out
 
 
+def audio_bank():
+    folder = Path(ROOT) / 'assets' / 'audio'
+    biomes = ['ashen', 'frost', 'fen', 'ember', 'dunes']
+    keys = ['music/' + name for name in biomes]
+    keys += ['fx/' + name for name in ['briar', 'prism', 'cannon']]
+    keys += ['fx/arrival-' + name for name in biomes]
+    bank = {}
+    for key in keys:
+        candidates = [path for path in folder.glob(key + '.*') if path.suffix.lower() in {'.ogg', '.mp3', '.m4a'}]
+        if len(candidates) != 1:
+            raise ValueError(f'Expected one audio file for {key}, found {len(candidates)}')
+        bank[key] = base64.b64encode(candidates[0].read_bytes()).decode('ascii')
+    return 'const AUDIO_BANK = ' + json.dumps(bank, separators=(',', ':')) + ';'
+
+
+def hero_portraits():
+    folder = Path(ROOT) / 'assets' / 'heroes'
+    portraits = {}
+    for hero in ('vanguard', 'mage', 'ranger', 'duelist'):
+        encoded = base64.b64encode((folder / (hero + '.webp')).read_bytes()).decode('ascii')
+        portraits[hero] = 'data:image/webp;base64,' + encoded
+    return 'const HERO_PORTRAITS = ' + json.dumps(portraits, separators=(',', ':')) + ';'
+
+
 def game():
-    parts = []
+    parts = [audio_bank(), hero_portraits()]
     for path in sorted(glob.glob(os.path.join(ROOT, 'src', '*.js'))):
         parts.append(open(path, encoding='utf-8').read())
     code = "(function(){\n'use strict';\n" + '\n'.join(parts) + '\n})();'

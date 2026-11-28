@@ -366,7 +366,8 @@ function rigHuman(kit, sp, e) {
   if (e.staff) { shR = -.75; elR = -.95; bladeA = .12; }
   if (e.cast > 0) { const u = easeInOut(Math.min(1, e.cast * 1.6)); shR = lerp(shR, -2.7, u); elR = lerp(elR, -.25, u); shL = lerp(shL, -2.3, u); elL = lerp(elL, -.4, u); }
   if (e.drum) { const b = Math.sin(e.beat || 0); shR = -.95 - .5 * Math.max(0, b); elR = -1.15; shL = -.95 - .5 * Math.max(0, -b); elL = -1.15; bladeA = .9; }
-  let atk = e.atk;
+  let atk = e.atk, offhandAngle = 1.15;
+  if (e.offhand) { shL = -.62; elL = -.82; rzL = .28; rzR = -.25; }
   if (e.bow) {
     const d = e.draw || 0; shL = -HPI + (e.pitch || 0); elL = -.05; rzL = .05; shR = -HPI + (e.pitch || 0) + .1; elR = -.2 - d * 1.9; twist = .2 + d * .25; atk = -1;
   }
@@ -375,6 +376,17 @@ function rigHuman(kit, sp, e) {
     if (t < .38) { const u = easeInOut(t / .38); shR = lerp(shR, -3.35, u); elR = lerp(elR, -.95, u); bladeA = lerp(bladeA, -2.95, u); twist = lerp(twist, -.42, u); lean = lerp(lean, -.12, u); }
     else if (t < .52) { const u = easeIn((t - .38) / .14); shR = lerp(-3.35, -.85, u); elR = lerp(-.95, -.12, u); bladeA = lerp(-2.95, 1.75, u); twist = lerp(-.42, .42, u); lean = lerp(-.12, .26, u); lunge = .14 * u; dip = .05 * u; }
     else { const u = easeOut((t - .52) / .48); shR = lerp(-.85, shR, u); elR = lerp(-.12, elR, u); bladeA = lerp(1.75, bladeA, u); twist = lerp(.42, twist, u); lean = lerp(.26, lean, u); lunge = .14 * (1 - u); dip = .05 * (1 - u); }
+  }
+  if (e.offhand && atk >= 0) {
+    if (e.swing === 1) {
+      offhandAngle = bladeA; bladeA = 1.15;
+      [shL, shR] = [shR, shL]; [elL, elR] = [elR, elL]; twist = -twist;
+    } else if (e.swing === 2) {
+      shL = shR + .1; elL = elR; offhandAngle = bladeA;
+      // Start with both blades wide. Cross in front at the contact pose.
+      const cross = .3 - .79 * Math.sin(Math.min(1, atk * 2) * HPI);
+      rzL = cross; rzR = -cross;
+    }
   }
   // Drop onto the supporting foot, then counter-roll the shoulders. Heavies
   // carry their centre of mass farther across each planted leg.
@@ -395,6 +407,7 @@ function rigHuman(kit, sp, e) {
   RIGOUT.handR.set(0, -sp.lArm, 0).applyMatrix4(M7); RIGOUT.handL.set(0, -sp.lArm, 0).applyMatrix4(M5);
   const I = KIT.item, psiR = shR + elR + fz * .4, psiL = shL + elL + fz * .5;
   if (e.weapon) { const M8 = xf(_M[8], M7, 0, -sp.lArm, 0, bladeA - psiR, 0, 0, e.wScale || 1, e.wScale || 1, e.wScale || 1); e.weapon.put(M8, fl, null); RIGOUT.tip.set(0, .6, 0).applyMatrix4(M8); }
+  if (e.offhand) e.offhand.put(xf(_M[9], M5, 0, -sp.lArm, 0, offhandAngle - psiL, PI, 0), fl);
   if (e.shield) { const M9 = xf(_M[9], M5, .04, -sp.lArm * .6, .06, -psiL + .05, .25, 0); e.shield.put(M9, fl, e.shieldTint || null); }
   if (e.torch) { const M9 = xf(_M[9], M5, 0, -sp.lArm, 0, .25 - psiL, 0, 0); I.torch.put(M9, 0, null); RIGOUT.torch.set(0, .46, 0).applyMatrix4(M9); }
   if (e.bow) { const M9 = xf(_M[9], M5, 0, -sp.lArm, 0, HPI + .0, 0, 0); I.bow.put(M9, fl, null); }

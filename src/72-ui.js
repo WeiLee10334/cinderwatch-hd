@@ -5,7 +5,7 @@ const UI = (() => {
     ctx: null, s: 3, insetTop: 0, goldShown: 0, hurt: 0, coins: [], msg: null, hover: null, menu: null, armed: null, idle: 99, mx: -1, my: -1, inside: false,
     btns: [], hotBtn: null, press: null, gp: { sel: -1, t: 0, prev: [] , active: false }, goldBump: 0, deny: 0, hintT: 0, titleT: 0, rangeMesh: null, padMesh: null, soundRect: null, cmdRect: null, manual: false, moved: 99, focus: 0, slainBump: 0, lastSlain: 0,
     touch: false, ptrs: new Map(), gest: null, lastTap: { t: -9, x: 0, y: 0 }, waveRect: null, followRect: null, menuRect: null, wake: null, panning: false,
-    hud: [], tips: [], tip: null, keys: new Set(), sndArmed: false, vvT: 0, vvN: 0, guide: false, intro: false,
+    hud: [], panels: [], tips: [], tip: null, keys: new Set(), sndArmed: false, vvT: 0, vvN: 0, guide: false, guidePage: 0, intro: false,
   };
   const COLR = { bg: 'rgba(9,11,17,0.86)', bg2: 'rgba(24,27,38,0.94)', bd: '#5d4c35', bdHi: '#e8b04a', tx: '#efe4cd', dim: '#a79e8a', amber: '#e8b04a', ember: '#ff8a3c', cold: '#8fc7ff', red: '#e5553c', dark: '#0b0d14', ok: '#9fd08a' };
   const _pv = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3();
@@ -16,50 +16,156 @@ const UI = (() => {
   U.banner = (text, dur, big) => { U.msg = { text, t: 0, dur, big }; };
   U.ping = (x, y, z, byPlayer) => { fxTimed(4, x, y + .12, z, 5, 5, byPlayer ? 1.0 : 1.5, byPlayer ? 1.4 : 1.1, byPlayer ? 1.8 : .5, .7, .55, { ground: true }); };
   U.closeMenu = () => { U.menu = null; U.armed = null; };
-  let deploymentDialog;
+  const heroChoices = {
+    vanguard: { name: 'Vanguard', info: '260 HP · Blocks up to three ground enemies in melee.' },
+    mage: { name: 'Mage', info: '104 HP · Blasts groups of ground enemies from range.' },
+    ranger: { name: 'Elf ranger', info: '136 HP · Shoots ground and flying enemies from long range.' },
+    duelist: { name: 'Duelist', info: '158 HP · Alternates blades. Every third hit lands a heavy crossing cut.' },
+    none: { info: 'Defend with towers alone.' },
+  };
+  const heroOrder = ['vanguard', 'mage', 'ranger', 'duelist'];
+  let deploymentDialog, deck, selectedHero = 'vanguard', lastHero = 'vanguard', selectedDifficulty = 'normal';
+  let manualScroll = false, drag = null, touchSlide = null, pendingSwipe = null, ignoreClickUntil = 0, settleTimer;
+  function deckCard(kind) { return deck.querySelector('[data-hero="' + kind + '"]'); }
+  function centerCard(card, smooth) {
+    const rect = deck.getBoundingClientRect(), target = card.getBoundingClientRect();
+    const left = deck.scrollLeft + target.left + target.width / 2 - rect.left - rect.width / 2;
+    if (Math.abs(left - deck.scrollLeft) < .8) return;
+    deck.scrollTo({left, behavior:smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant'});
+  }
+  function arrangeDeck() {
+    const index = heroOrder.indexOf(lastHero), active = document.activeElement;
+    if (deck.children[1]?.dataset.hero !== lastHero) {
+      const cards = [-1, 0, 1, 2].map(delta => deckCard(heroOrder[(index + delta + heroOrder.length) % heroOrder.length]));
+      deck.append(...cards);
+      if (cards.includes(active)) active.focus({preventScroll:true});
+    }
+    centerCard(deckCard(lastHero), false);
+  }
+  function nearestCard() {
+    const rect = deck.getBoundingClientRect(), middle = rect.left + rect.width / 2;
+    let nearest = null, best = Infinity;
+    for (const card of deck.children) {
+      const bounds = card.getBoundingClientRect(), distance = Math.abs(bounds.left + bounds.width / 2 - middle);
+      if (distance < best) { nearest = card; best = distance; }
+    }
+    return nearest;
+  }
+  function settleDeck() {
+    if (!U.intro || drag?.moving || touchSlide || (selectedHero === 'none' && !manualScroll)) return;
+    const card = nearestCard();
+    if (manualScroll) selectedHero = lastHero = card.dataset.hero;
+    else if (card.dataset.hero !== lastHero) return;
+    pendingSwipe = null; manualScroll = false; translateDeployment(); arrangeDeck();
+  }
+  function chooseHero(kind) {
+    clearTimeout(settleTimer); pendingSwipe = null; manualScroll = false; selectedHero = kind;
+    if (kind !== 'none') { lastHero = kind; centerCard(deckCard(kind), true); }
+    translateDeployment();
+  }
+  function cycleHero(delta) {
+    chooseHero(heroOrder[(heroOrder.indexOf(lastHero) + delta + heroOrder.length) % heroOrder.length]);
+  }
+  function initDeck() {
+    deck = deploymentDialog.querySelector('.hero-options');
+    deck.addEventListener('wheel', e => {
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) manualScroll = true;
+    }, {passive:true});
+    deck.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button === 0) drag = {id:e.pointerId, start:e.clientX, left:deck.scrollLeft, moving:false};
+    });
+    deck.addEventListener('pointermove', e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const dx = e.clientX - drag.start;
+      if (!drag.moving && Math.abs(dx) < 6) return;
+      if (!drag.moving) { drag.moving = true; deck.setPointerCapture(e.pointerId); deck.style.scrollSnapType = 'none'; }
+      manualScroll = true; deck.scrollLeft = drag.left - dx;
+    });
+    const finishDrag = e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const moved = drag.moving; drag = null;
+      if (moved) {
+        const card = nearestCard(); deck.style.scrollSnapType = ''; ignoreClickUntil = performance.now() + 200;
+        chooseHero(card.dataset.hero);
+      }
+    };
+    deck.addEventListener('pointerup', finishDrag); deck.addEventListener('pointercancel', finishDrag);
+    deck.addEventListener('touchstart', e => {
+      const t = e.touches[0];
+      if (e.touches.length === 1) touchSlide = {x:t.clientX, y:t.clientY, kind:nearestCard().dataset.hero};
+      else touchSlide = null;
+      pendingSwipe = null;
+    }, {passive:true});
+    deck.addEventListener('touchmove', e => {
+      const t = e.touches[0];
+      if (touchSlide && e.touches.length === 1 && Math.abs(t.clientX - touchSlide.x) > Math.max(8, Math.abs(t.clientY - touchSlide.y))) manualScroll = true;
+    }, {passive:true});
+    deck.addEventListener('touchend', e => {
+      if (!touchSlide) return;
+      const t = e.changedTouches[0], dx = t.clientX - touchSlide.x, dy = t.clientY - touchSlide.y;
+      if (manualScroll && Math.abs(dx) > Math.max(30, Math.abs(dy))) {
+        const nearest = nearestCard().dataset.hero, start = heroOrder.indexOf(touchSlide.kind);
+        pendingSwipe = nearest !== touchSlide.kind ? nearest : heroOrder[(start - Math.sign(dx) + heroOrder.length) % heroOrder.length];
+        selectedHero = lastHero = pendingSwipe; translateDeployment();
+      }
+      touchSlide = null;
+    }, {passive:true});
+    deck.addEventListener('touchcancel', () => { touchSlide = null; pendingSwipe = null; }, {passive:true});
+    if ('onscrollend' in deck) deck.addEventListener('scrollend', settleDeck);
+    else deck.addEventListener('scroll', () => { clearTimeout(settleTimer); settleTimer = setTimeout(settleDeck, 140); }, {passive:true});
+    new ResizeObserver(() => { if (U.intro && deploymentDialog.open) arrangeDeck(); }).observe(deck);
+  }
   U.openDeployment = () => {
     if (!deploymentDialog) {
-      deploymentDialog = document.createElement('dialog');
-      deploymentDialog.id = 'deployment';
-      deploymentDialog.setAttribute('aria-labelledby', 'deployment-title');
-      deploymentDialog.innerHTML = `<style>
-        #deployment{box-sizing:border-box;width:min(92vw,27rem);max-height:94dvh;padding:clamp(16px,4vw,28px);color:#efe4cd;background:rgba(16,20,26,.97);border:1px solid #a78449;border-radius:5px;box-shadow:0 10px 70px #08090c;text-align:left;font:16px/1.45 system-ui,sans-serif;letter-spacing:normal}
-        #deployment::backdrop{background:rgba(4,7,12,.43)}
-        #deployment header{display:flex;align-items:center;justify-content:space-between;gap:12px}
-        #deployment h1{margin:0;color:#ffdc9b;font:700 clamp(23px,5vw,32px)/1.2 Georgia,"Noto Serif TC",serif}
-        #deployment p{margin:12px 0;color:#e9dfd0}
-        #deployment .deployment-timing{margin:8px 0;color:#bdaf99;font-size:14px}
-        #deployment button{cursor:pointer;min-height:44px;padding:8px 14px;border:1px solid #78664c;border-radius:3px;background:#252934;color:#efe4cd;font:600 16px/1.2 system-ui,sans-serif}
-        #deployment button:focus-visible{outline:2px solid #ffe6aa;outline-offset:2px}
-        #deployment [data-action="language"]{min-height:38px;padding:6px 9px;font-size:14px}
-        #deployment .deployment-actions{display:flex;gap:9px;margin-top:18px}
-        #deployment .deployment-actions button{flex:1}
-        #deployment [data-action="play"]{background:#e4ab54;color:#1c160f;border-color:#f8cb7c}
-      </style><header><h1 id="deployment-title" data-copy="Defend the beacon"></h1><button type="button" data-action="language"></button></header>
-      <p class="deployment-timing" data-copy="3 stages · up to 90s each"></p>
-      <p data-copy="Choose a pad and build a tower. Hold the beacon in stage one, then beat each boss before time runs out."></p>
-      <div class="deployment-actions"><button type="button" data-action="play" data-copy="Take command"></button><button type="button" data-action="watch" data-copy="Watch AI"></button></div>`;
+      if (Object.hasOwn(heroChoices, HASH.hero)) selectedHero = HASH.hero;
+      selectedDifficulty = G.match?.difficulty === 'hard' ? 'hard' : 'normal';
+      deploymentDialog = document.getElementById('deployment');
+      if (selectedHero !== 'none') lastHero = selectedHero;
+      initDeck();
       deploymentDialog.addEventListener('cancel', e => e.preventDefault());
       deploymentDialog.addEventListener('click', e => {
-        const action = e.target.closest('button')?.dataset.action;
-        if (action === 'language') { toggleLanguage(); translateDeployment(); }
-        if (action === 'play' || action === 'watch') U.startDeployment(action === 'play');
+        const button = e.target.closest('button');
+        if (!button) return;
+        if (button.dataset.hero) { if (performance.now() >= ignoreClickUntil) chooseHero(button.dataset.hero); return; }
+        else if (button.dataset.action === 'prev' || button.dataset.action === 'next') { cycleHero(button.dataset.action === 'next' ? 1 : -1); return; }
+        else if (button.dataset.difficulty) selectedDifficulty = button.dataset.difficulty;
+        else if (button.dataset.action === 'language') toggleLanguage();
+        else { U.startDeployment(button.dataset.action === 'play'); return; }
+        translateDeployment();
       });
-      document.body.appendChild(deploymentDialog);
+    }
+    for (const card of deck.children) {
+      const image = card.querySelector('img');
+      if (!image.hasAttribute('src')) image.src = HERO_PORTRAITS[card.dataset.hero];
     }
     U.closeMenu(); U.guide = false; U.intro = true; U.keys.clear(); U.dropTouches();
     translateDeployment();
     if (!deploymentDialog.open) deploymentDialog.showModal();
-    deploymentDialog.querySelector('[data-action="play"]').focus();
+    arrangeDeck();
+    deploymentDialog.querySelector('[data-action="play"]').focus({preventScroll:true});
+    deploymentDialog.querySelector('.deployment-content').scrollTop = 0;
   };
   function translateDeployment() {
     for (const node of deploymentDialog.querySelectorAll('[data-copy]')) node.textContent = I18N.tr(node.dataset.copy);
+    for (const node of deploymentDialog.querySelectorAll('[data-aria]')) node.setAttribute('aria-label', I18N.tr(node.dataset.aria));
+    deploymentDialog.querySelector('.roster-nav output').textContent = selectedHero === 'none' ? I18N.tr('Classic') : (heroOrder.indexOf(selectedHero) + 1) + ' / ' + heroOrder.length;
+    for (const button of deploymentDialog.querySelectorAll('[data-hero]')) button.setAttribute('aria-pressed', String(button.dataset.hero === selectedHero));
+    for (const button of deploymentDialog.querySelectorAll('[data-difficulty]')) button.setAttribute('aria-pressed', String(button.dataset.difficulty === selectedDifficulty));
     deploymentDialog.querySelector('[data-action="language"]').textContent = I18N.lang === 'zh' ? 'English' : '繁體中文';
+    deploymentDialog.querySelector('.hero-details').textContent = I18N.tr(heroChoices[selectedHero].info);
+    deploymentDialog.querySelector('.difficulty-copy').textContent = I18N.tr(selectedDifficulty === 'hard' ? '235 gold · 16 beacon health · stronger enemies' : '300 gold · 24 beacon health');
+    deploymentDialog.querySelector('.briefing').textContent = I18N.tr(selectedHero === 'none' ? 'Tap a pad to build. Repel three assaults and defeat both bosses.' : 'Tap a pad to build. Tap open ground to move your hero, who attacks automatically.');
   }
   U.startDeployment = manual => {
     if (!U.intro) return;
+    if (pendingSwipe) selectedHero = pendingSwipe;
+    else if (manualScroll) settleDeck();
+    setMatchDifficulty(selectedDifficulty); selectHero(selectedHero);
     U.setManual(manual); U.intro = false; U.idle = 0; U.titleT = 7; U.dropTouches();
-    deploymentDialog.close(); audioGesture(); U.keepAwake();
+    beginOpeningPreparation();
+    deploymentDialog.close();
+    for (const card of deck.children) card.querySelector('img').removeAttribute('src');
+    audioGesture(); U.keepAwake();
   };
   U.coinFrom = (x, y, z, value) => {
     if (U.coins.length > 70) { U.goldShown += value; return; }
@@ -68,6 +174,7 @@ const UI = (() => {
 
   function plate(x, y, w, h, o = {}) {
     const c = U.ctx, s = U.s; x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+    if (!o.passthrough) U.panels.push({x, y, w, h});
     c.fillStyle = o.bd || COLR.bd; c.fillRect(x + s, y, w - 2 * s, h); c.fillRect(x, y + s, w, h - 2 * s);
     c.fillStyle = o.bg || COLR.bg; c.fillRect(x + 2 * s, y + s, w - 4 * s, h - 2 * s); c.fillRect(x + s, y + 2 * s, w - 2 * s, h - 4 * s);
     if (o.hi) { c.fillStyle = o.hi; c.fillRect(x + 2 * s, y + s, w - 4 * s, s); }
@@ -129,13 +236,19 @@ const UI = (() => {
     }, { passive: false });
     document.addEventListener('touchend', e => { audioGesture(); stop(e); if (!e.touches.length && U.ptrs.size) setTimeout(() => { if (U.ptrs.size) U.dropTouches(); }, 80); }, { passive: false });
     if (window.visualViewport) for (const ev of ['resize', 'scroll']) window.visualViewport.addEventListener(ev, fixPageZoom);
-    try { if (localStorage.getItem('cinderwatch.muted') === '1') AU.muted = true; G.best = +localStorage.getItem('cinderwatch.best') || 0; } catch (e) {}
+    try { AU.setMuted(localStorage.getItem('cinderwatch.muted') === '1'); AU.setMusicMuted(localStorage.getItem('cinderwatch.musicMuted') === '1'); G.best = +localStorage.getItem('cinderwatch.best') || 0; } catch (e) {}
     window.addEventListener('keyup', e => { U.keys.delete(e.code); });
     window.addEventListener('blur', () => U.keys.clear());
     window.addEventListener('contextmenu', e => e.preventDefault());
     window.addEventListener('keydown', e => {
       if (U.intro) {
         if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); cycleHero(e.key === 'ArrowRight' ? 1 : -1); return; }
+        if (/^[0-4]$/.test(e.key)) {
+          e.preventDefault();
+          chooseHero(deploymentDialog.querySelector('[aria-keyshortcuts="' + e.key + '"]').dataset.hero);
+          deploymentDialog.querySelector('[data-action="play"]').focus({preventScroll:true}); return;
+        }
         if (e.key.toLowerCase() === 'c') { e.preventDefault(); U.startDeployment(false); }
         if (e.key.toLowerCase() === 'l') { e.preventDefault(); toggleLanguage(); translateDeployment(); }
         return; // Enter, Space and Tab use the dialog's focused native button.
@@ -145,6 +258,7 @@ const UI = (() => {
         const k = e.key.toLowerCase();
         if (k === 'l') toggleLanguage();
         else if (matchEnded() && (k === 'enter' || k === ' ')) restartMatch();
+        else if (U.guide && (k === 'arrowleft' || k === 'arrowright' || k === 'tab')) U.guidePage = 1 - U.guidePage;
         else if (U.guide && (k === 'escape' || k === 'h' || k === 'enter')) U.guide = false;
         e.preventDefault(); return;
       }
@@ -160,10 +274,11 @@ const UI = (() => {
       else if (k === 'p' || k === 'P') { togglePause(); }
       else if (k === 'q' || k === 'Q') { toggleQuality(); }
       else if (k === 'l' || k === 'L') { toggleLanguage(); }
-      else if (k === 'h' || k === 'H') { U.guide = !U.guide; }
+      else if (k === 'h' || k === 'H') { openGuide(); }
       else if (k === 'Tab') { if (!G.match) cycleSpeed(); e.preventDefault(); }
       else if (k === '0') { camReset(); }
       else if (k === 'm' || k === 'M') { setMute(!AU.muted); }
+      else if (k === 'b' || k === 'B') { toggleMusic(); }
       else if (k === '+' || k === '=') { camZoomBy(1.4); }
       else if (k === '-' || k === '_') { camZoomBy(1 / 1.4); }
       else if (k === 'c' || k === 'C') { toggleCommand(); }
@@ -189,6 +304,10 @@ const UI = (() => {
     const c = 'width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover';
     m.setAttribute('content', c + ',shrink-to-fit=no'); setTimeout(() => { m.setAttribute('content', c); try { window.scrollTo(0, 0); } catch (e) {} resizeRenderer(); }, 40);
   }
+  function toggleMusic() {
+    AU.setMusicMuted(!AU.musicMuted);
+    try { localStorage.setItem('cinderwatch.musicMuted', AU.musicMuted ? '1' : '0'); } catch (e) {}
+  }
   function setMute(b) { AU.setMuted(b); try { localStorage.setItem('cinderwatch.muted', b ? '1' : '0'); } catch (e) {} }
   function fullscreenOK() { const d = document; return !!(d.fullscreenEnabled || d.webkitFullscreenEnabled) && !(window.navigator.standalone); }
   function isFull() { const d = document; return !!(d.fullscreenElement || d.webkitFullscreenElement); }
@@ -202,8 +321,9 @@ const UI = (() => {
     return x >= r.x - mw && x <= r.x + r.w + mw && y >= r.y - mh && y <= r.y + r.h + mh;
   }
   function btnAt(x, y) { const m = U.touch ? 44 : 0; for (const b of U.btns) if (inRect(b, x, y, m)) return b; for (const b of U.hud) if (inRect(b, x, y, m)) return b; return null; }
-  function hudAt(x, y) { return inRect(U.menuRect, x, y, 0); }
+  function hudAt(x, y) { return inRect(U.menuRect, x, y, 0) || U.panels.some(r => inRect(r, x, y)); }
   function matchEnded() { return G.match && (G.match.state === 'victory' || G.match.state === 'defeat'); }
+  function openGuide() { U.guide = true; U.guidePage = 0; U.keys.clear(); }
   function restartMatch() {
     const url = new URL(location.href), params = new URLSearchParams(url.hash.slice(1));
     if (params.has('ff') || params.has('demo') || params.has('manual') || params.has('phase')) {
@@ -212,8 +332,15 @@ const UI = (() => {
     }
     location.reload();
   }
-  function callWave() { if (G.match) return; touchInput(); if (callWaveEarly()) { sfx('uiClick', CAM.x, CAM.z, .8); buzz(10); } else sfx('uiDeny', CAM.x, CAM.z, .5); }
-  function audioGesture() { if (!AU.ready) AU.unlock(); }
+  function callWave() {
+    if (G.match) { if (G.match.state === 'prep' && skipPreparation()) { sfx('uiClick', CAM.x, CAM.z, .8); buzz(10); } return; }
+    touchInput(); if (callWaveEarly()) { sfx('uiClick', CAM.x, CAM.z, .8); buzz(10); } else sfx('uiDeny', CAM.x, CAM.z, .5);
+  }
+  function audioGesture() {
+    if (U.intro) return;
+    AU.setPaused(!!(document.hidden || G.paused || U.guide));
+    AU.unlock();
+  }
   function touchInput() { U.idle = 0; U.manual = true; }
   function toggleCommand() { U.setManual(!U.manual); U.idle = 0; sfx('uiClick', CAM.x, CAM.z, .8); }
   function deny() { U.deny = 1; sfx('uiDeny', CAM.x, CAM.z, .6); buzz([18, 40, 18]); }
@@ -247,12 +374,12 @@ const UI = (() => {
   function onTap(x, y, held) {
     const now = performance.now();
     if (matchEnded() || U.guide) {
-      const button = btnAt(x, y), id = matchEnded() ? 'restart' : 'close-guide';
-      if (button && button.id === id) button.fn();
+      const button = btnAt(x, y);
+      if (button && (matchEnded() ? button.id === 'restart' : button.id === 'close-guide' || button.id === 'guide-page')) button.fn();
       return;
     }
     const b = held && inRect(held, x, y, U.touch ? 44 : 8) ? held : btnAt(x, y); if (b) { if (!b.hud) touchInput(); b.fn(); return; }
-    if (inRect(U.menuRect, x, y, 0)) return;
+    if (hudAt(x, y)) return;
     const h = pickPad(x, y);
     if (h) {
       touchInput(); U.lastTap.t = -9;
@@ -261,6 +388,9 @@ const UI = (() => {
       U.menu = { pad: h.pad, tower: h.tower, t: 0, focus: 0, sel: null, sellArm: false }; U.armed = null; sfx('uiHover', h.pad.x, h.pad.z, .9); buzz(6); return;
     }
     if (U.menu || U.armed) { U.menu = null; U.armed = null; U.lastTap.t = -9; return; }
+    if (U.manual && G.hero && !G.hero.dead && !G.paused && commandHeroScreen(x, y)) {
+      U.idle = 0; U.lastTap.t = -9; buzz(8); return;
+    }
     if (now - U.lastTap.t < 330 && Math.hypot(x - U.lastTap.x, y - U.lastTap.y) < 40 * (R.dpr || 1)) { U.lastTap.t = -9; if (CAM.man && CAM.mzoom > 1.3) camReset(); else camZoomTo(Math.max(1.9, (CAM.man ? CAM.mzoom : CAM.zoom) * 1.6), x, y); }
     else { U.lastTap.t = now; U.lastTap.x = x; U.lastTap.y = y; }
   }
@@ -289,6 +419,7 @@ const UI = (() => {
     }
     if (matchEnded() || U.guide) {
       if (matchEnded()) { if (hit(0) || hit(9)) restartMatch(); }
+      else if (hit(14) || hit(15)) U.guidePage = 1 - U.guidePage;
       else if (hit(0) || hit(1)) U.guide = false;
       for (let i = 0; i < 16; i++) st.prev[i] = b(i);
       return;
@@ -341,7 +472,7 @@ const UI = (() => {
 
   function draw() {
     const c = U.ctx, s = U.s, W = R.dw, H = R.dh, pad = 5 * s, LH = PX.LINE * s;
-    c.clearRect(0, 0, W, H); U.btns.length = 0; let hot = null;
+    c.clearRect(0, 0, W, H); U.btns.length = 0; U.panels.length = 0; let hot = null;
     if (U.intro) { U.hud.length = 0; U.hotBtn = null; return; }
     const pix = Math.max(1, Math.round(R.dh / R.ih));
     for (const b of G.hbars) {
@@ -357,59 +488,79 @@ const UI = (() => {
     const [iL, iT, iR, iB] = R.safe, Wr = W - iR, Hb = H - iB, tch = U.touch, mouse = U.inside && !tch && !U.panning;
     const over = (x, y, w, h) => mouse && U.mx >= x && U.mx <= x + w && U.my >= y && U.my <= y + h;
     const stats = [['flame', '' + G.lives, U.hurt > 0 ? COLR.red : COLR.tx], ['coin', '' + Math.floor(U.goldShown), U.deny > 0 ? COLR.red : (U.goldBump > 0 ? '#ffe2a0' : COLR.tx)], ['skull', '' + G.slain, U.slainBump > .5 ? '#ffffff' : COLR.tx]];
+    const match = G.match, preparing = match?.state === 'prep', hero = G.hero;
+    const heroState = hero && (hero.dead ? 'Returns in ' + Math.max(0, Math.ceil(hero.respawn)) + 's' : 'HP ' + Math.ceil(hero.hp) + '/' + hero.maxHp);
+    const heroLine = hero ? I18N.tr(heroChoices[hero.kind].name) + ' · ' + I18N.tr(heroState) : '';
+    const bonus = match?.shield > 0 ? 'Ward ' + match.shield : match?.attackBonus > 0 ? 'Tower power +' + match.attackBonus + '%' : '';
     let wS = pad; for (const st of stats) wS += PX.iconSize(st[0])[0] * s + 2 * s + Math.max(tw(st[1]), tw('000')) + 6 * s; wS += pad - 6 * s;
-    const hS = 10 * s + pad * 2 - 2 * s, x0 = 5 * s + iL, y0 = 5 * s + iT + U.insetTop;
+    wS = Math.max(wS, tw(heroLine) + 2 * pad, tw(bonus) + 2 * pad);
+    const statH = 10 * s + pad * 2 - 2 * s, hS = statH + (hero ? LH + 4 * s : 0) + (bonus ? LH + s : 0), x0 = 5 * s + iL, y0 = 5 * s + iT + U.insetTop;
     plate(x0, y0, wS, hS, U.hurt > 0 ? { bd: COLR.red } : {});
     let x = x0 + pad; const goldPos = { x: 0, y: 0 };
     for (const st of stats) {
-      const [iw, ih] = PX.iconSize(st[0]); const iy = y0 + Math.round((hS - ih * s) / 2);
+      const [iw, ih] = PX.iconSize(st[0]); const iy = y0 + Math.round((statH - ih * s) / 2);
       PX.icon(c, st[0], x, iy, s, st[0] === 'flame' ? .55 + .45 * (G.lives / G.maxLives) : 1); if (st[0] === 'coin') { goldPos.x = x + iw * s / 2; goldPos.y = iy + ih * s / 2; }
-      x += iw * s + 2 * s; text(st[1], x, y0 + Math.round((hS - LH) / 2) + s, st[2]); x += Math.max(tw(st[1]), tw('000')) + 6 * s;
+      x += iw * s + 2 * s; text(st[1], x, y0 + Math.round((statH - LH) / 2) + s, st[2]); x += Math.max(tw(st[1]), tw('000')) + 6 * s;
     }
-    const match = G.match, preparing = match && match.state === 'prep';
-    let wn = 'Wave ' + Math.max(1, waveNumber());
+    if (hero) {
+      text(heroLine, x0 + pad, y0 + statH, hero.dead ? COLR.ember : COLR.tx);
+      c.fillStyle = '#343633'; c.fillRect(x0 + pad, y0 + statH + LH, wS - 2 * pad, 2 * s);
+      c.fillStyle = COLR.ok; c.fillRect(x0 + pad, y0 + statH + LH, Math.round((wS - 2 * pad) * sat(hero.hp / hero.maxHp)), 2 * s);
+    }
+    if (bonus) text(bonus, x0 + pad, y0 + hS - LH - 2 * s, COLR.cold);
+    let wn = 'Wave ' + Math.max(1, waveNumber()), sub, detail = '', frac = -1;
+    const callable = preparing || (!match && G.phase === 'play' && !G.spawning && !G.bossWave && G.nextIn > .4);
     if (match) {
-      const clock = Math.max(0, Math.ceil((preparing ? match.prep : STAGE_SECONDS - match.combatElapsed) - 1e-9));
-      const clockText = Math.floor(clock / 60) + ':' + String(clock % 60).padStart(2, '0');
-      wn = (preparing ? 'Prepare' : 'Stage ' + match.stage + '/3') + ' · ' + clockText;
-    }
-    const callable = !match && G.phase === 'play' && !G.spawning && !G.bossWave && G.nextIn > .4;
-    let sub, frac = -1;
-    if (preparing) { sub = 'Build for stage ' + (match.stage + 1); frac = 1 - match.prep / PREP_SECONDS; }
-    else if (match && match.state === 'victory') sub = 'Victory';
-    else if (match && match.state === 'defeat') sub = 'Defeat';
-    else if (match) {
-      const alive = G.mons.reduce((count, mob) => count + (!mob.dead && mob.hp > 0 ? 1 : 0), 0);
-      if (match.bossEntity && match.bossEntity.hp > 0 && !match.bossEntity.dead) {
-        const status = match.bossEntity.guardedBy ? 'Drum guard' : match.boss === 'mid' ? 'Mid boss' : 'Final boss';
-        const escorts = Math.max(0, alive - 1);
-        sub = status + ' · ' + escorts + (escorts === 1 ? ' escort' : ' escorts');
-      } else if (alive && match.nextPreview) {
-        sub = alive + ' on the road · Next: ' + match.nextPreview;
-      } else if (match.nextPreview) sub = 'Next: ' + match.nextPreview;
-      else sub = alive + ' on the road';
-    }
-    else if (G.phase === 'play') { if (!G.spawning && !G.bossWave && G.nextIn > 0) { sub = callable && (tch || over(U.waveRect ? U.waveRect.x : -1, U.waveRect ? U.waveRect.y : -1, U.waveRect ? U.waveRect.w : 0, U.waveRect ? U.waveRect.h : 0)) ? (tch ? 'Tap to call · +' : 'Call now · +') + Math.round(G.nextIn * 3) : 'Next wave in ' + Math.ceil(G.nextIn); frac = 1 - G.nextIn / 6.5; } else { const n = G.mons.length + G.queue.length; sub = n + ' on the road'; } }
-    else sub = G.phase === 'defeat' ? 'The fire has died' : G.phase === 'clear' ? 'Boss defeated' : 'A new pass awaits';
+      wn = 'Stage ' + match.stage + '/3 · ' + (match.difficulty === 'hard' ? 'Hard' : 'Normal');
+      if (preparing) {
+        wn = 'Build for stage ' + (match.stage + 1) + ' · ' + Math.max(0, Math.ceil(match.prep - 1e-9)) + 's';
+        const rewardName = {gold:'Gold', repair:'Beacon health', power:'Tower power', ward:'Beacon ward'};
+        const reward = match.reward;
+        sub = reward ? I18N.tr('Reward') + ' · ' + I18N.tr(rewardName[reward.kind]) + ' +' + reward.amount + (reward.kind === 'power' ? '%' : '') : 'Fortify the pass';
+        detail = match.stage === 0 ? 'Start first assault' : 'Start next stage';
+        frac = 1 - match.prep / (match.stage === 0 ? OPENING_PREP_SECONDS : PREP_SECONDS);
+      } else if (matchEnded()) sub = match.state === 'victory' ? 'Victory' : 'Defeat';
+      else {
+        const alive = G.mons.reduce((n, m) => n + (!m.dead && m.hp > 0 ? 1 : 0), 0);
+        const boss = match.bossEntity;
+        if (boss && boss.hp > 0 && !boss.dead) {
+          frac = sat(boss.hp / boss.maxHp);
+          sub = I18N.tr(boss.def.name) + ' · ' + Math.ceil(frac * 100) + '%';
+          const escorts = Math.max(0, alive - 1);
+          detail = (boss.guardedBy ? 'Drum guard' : 'Defeat the boss') + ' · ' + escorts + (escorts === 1 ? ' escort' : ' escorts');
+        } else {
+          sub = match.stage === 1 ? 'Repel the first assault' : 'Stop the vanguard';
+          detail = 'On road ' + alive + ' · Inbound ' + G.queue.length;
+        }
+      }
+    } else if (G.phase === 'play') {
+      if (!G.spawning && !G.bossWave && G.nextIn > 0) {
+        sub = callable && (tch || over(U.waveRect?.x ?? -1, U.waveRect?.y ?? -1, U.waveRect?.w ?? 0, U.waveRect?.h ?? 0)) ? (tch ? 'Tap to call · +' : 'Call now · +') + Math.round(G.nextIn * 3) : 'Next wave in ' + Math.ceil(G.nextIn);
+        frac = 1 - G.nextIn / 6.5;
+      } else sub = (G.mons.length + G.queue.length) + ' on the road';
+    } else sub = G.phase === 'defeat' ? 'The fire has died' : G.phase === 'clear' ? 'Boss defeated' : 'A new pass awaits';
     const bw = PX.iconSize('banner')[0] * s;
-    if (match && sub.includes(' · Next: ') && tw(sub) > Wr - iL - 24 * s) sub = sub.split(' · ')[0];
-    const wW = Math.max(bw + 3 * s + tw(wn), tw(sub), match ? 0 : tw('Tap to call · +00')) + pad * 2 + 4 * s, hW = LH * 2 + pad * 2 + s;
-    const you = U.playerActive(), ct = you ? 'You command' : 'AI commander', cs = tch ? (you ? 'Tap for the AI' : 'Tap a pad to play') : (you ? 'Click here for the AI' : 'Click a pad to take over');
+    const wW = Math.max(bw + 3 * s + tw(wn), tw(sub), tw(detail), match ? 0 : tw('Tap to call · +00')) + pad * 2 + 4 * s;
+    const hC = LH * 2 + pad * 2 + s, hW = hC + (detail ? LH + s : 0);
+    const you = U.playerActive(), compact = R.cssW < 600;
+    const ct = compact ? (you ? 'Manual' : 'AI') : (you ? 'You command' : 'AI commander');
+    const cs = compact ? (you ? 'Watch AI' : 'Play') : tch ? (you ? 'Tap for the AI' : 'Tap a pad to play') : (you ? 'Click here for the AI' : 'Click a pad to take over');
     const ic = you ? 'hand' : 'helm', icw = PX.iconSize(ic)[0] * s, cW = Math.max(icw + 3 * s + tw(ct), tw(cs)) + pad * 2 + 2 * s, xc = Wr - cW - 5 * s, g3 = 3 * s;
     const xw = Math.round(W / 2 - wW / 2);
     let yc = y0, yw = y0;
     if (xc < x0 + wS + g3) yc = y0 + hS + g3;
-    if (xw < x0 + wS + g3 || (yc === y0 && xw + wW > xc - g3) || yc !== y0) yw = Math.max(y0 + hS, yc + (yc === y0 || xw + wW > xc - g3 ? hW : 0)) + g3;
-    const topH = Math.max(y0 + hS, yc + hW, yw + hW) - y0; R.hudTop = y0 + topH;
+    if (xw < x0 + wS + g3 || (yc === y0 && xw + wW > xc - g3) || yc !== y0) yw = Math.max(y0 + hS, yc + (yc === y0 || xw + wW > xc - g3 ? hC : 0)) + g3;
+    const topH = Math.max(y0 + hS, yc + hC, yw + hW) - y0; R.hudTop = y0 + topH;
     U.hud.length = 0; U.hudHot = false;
     const hotW = callable && over(xw, yw, wW, hW); U.waveRect = callable ? { id: 'wave', x: xw, y: yw, w: wW, h: hW, hot: hotW, fn: callWave, hud: true } : null; if (callable) U.hud.push(U.waveRect); if (hotW) U.hudHot = true;
     plate(xw, yw, wW, hW, hotW ? { bd: COLR.bdHi, bg: COLR.bg2 } : callable && tch ? { bd: '#8a6a3a' } : {});
     const tx0 = Math.round(W / 2 - (bw + 3 * s + tw(wn)) / 2);
     PX.icon(c, 'banner', tx0, yw + pad - s, s); text(wn, tx0 + bw + 3 * s, yw + pad, COLR.amber);
-    text(sub, W / 2, yw + pad + LH + s, callable && (tch || hotW) ? COLR.tx : COLR.dim, { align: 'c' });
+    text(sub, W / 2, yw + pad + LH + s, preparing ? COLR.amber : COLR.tx, { align: 'c' });
+    if (detail) text(detail, W / 2, yw + pad + 2 * (LH + s), preparing ? COLR.ok : COLR.dim, {align:'c'});
     if (frac >= 0) { c.fillStyle = '#2a2620'; c.fillRect(xw + 3 * s, yw + hW - 3 * s, wW - 6 * s, s); c.fillStyle = COLR.amber; c.fillRect(xw + 3 * s, yw + hW - 3 * s, Math.round((wW - 6 * s) * sat(frac)), s); }
-    const hotC = over(xc, yc, cW, hW); U.cmdRect = { id: 'cmd', x: xc, y: yc, w: cW, h: hW, hot: hotC, fn: toggleCommand, hud: true }; U.hud.push(U.cmdRect); if (hotC) U.hudHot = true;
-    plate(xc, yc, cW, hW, hotC ? { bd: COLR.bdHi, bg: COLR.bg2 } : you ? { bd: COLR.bdHi } : {});
+    const hotC = over(xc, yc, cW, hC); U.cmdRect = { id: 'cmd', x: xc, y: yc, w: cW, h: hC, hot: hotC, fn: toggleCommand, hud: true }; U.hud.push(U.cmdRect); if (hotC) U.hudHot = true;
+    plate(xc, yc, cW, hC, hotC ? { bd: COLR.bdHi, bg: COLR.bg2 } : you ? { bd: COLR.bdHi } : {});
     PX.icon(c, ic, xc + pad, yc + pad - s, s); text(ct, xc + pad + icw + 3 * s, yc + pad, you ? COLR.amber : COLR.tx); text(cs, xc + pad, yc + pad + LH + s, COLR.dim);
     const dpr = R.dpr || 1, hB = LH + pad * 2 - s, zb = tch ? Math.max(22 * s, Math.round(40 * dpr)) : hB, yB = Hb - zb - 5 * s; let tipB = null;
     const sq = (id, x, w, fn, tip, icon, on, by = yB) => {
@@ -428,20 +579,29 @@ const UI = (() => {
       const wide = !AU.ready && xl + wl + g3 + 2 * (zb + g3) + rightW + 5 * s + iR <= W;
       U.soundRect = sq('sound', xl, wide ? wl : zb, soundTap, AU.ready ? (AU.muted ? 'Sound is off (M)' : 'Sound is on (M)') : 'Sound', (x, y) => { if (wide) { PX.icon(c, icn, x + pad, y + Math.round((zb - ih2 * s) / 2), s, .85); text(lbl, x + pad + iw2 * s + 3 * s, y + Math.round((zb - LH) / 2) + s, COLR.tx); } else PX.icon(c, icn, x + Math.round((zb - iw2 * k) / 2), y + Math.round((zb - ih2 * k) / 2), k, AU.ready ? 1 : .8); }, !AU.ready);
       xl += (wide ? wl : zb) + g3; }
-    sq('quality', xl, zb, toggleQuality, R.hd ? 'HD quality (Q)' : 'Classic quality (Q)', label(R.hd ? 'HD' : 'SD', R.hd ? COLR.amber : COLR.tx), R.hd); xl += zb + g3;
-    const langOnSecondRow = xl + zb + g3 > Wr - 5 * s - rightW;
-    const langX = langOnSecondRow ? 5 * s + iL : xl, langY = langOnSecondRow ? yB - zb - g3 : yB;
-    sq('language', langX, zb, toggleLanguage, I18N.lang === 'zh' ? 'English (L)' : '中文 (L)', label(I18N.lang === 'zh' ? '中' : 'EN', COLR.tx), false, langY);
-    if (!langOnSecondRow) xl += zb + g3;
-    let helpX = langOnSecondRow ? langX + zb + g3 : xl, helpY = langY;
-    if (helpY === yB && helpX + zb + g3 > Wr - 5 * s - rightW) { helpX = 5 * s + iL; helpY = yB - zb - g3; }
-    sq('guide', helpX, zb, () => { U.guide = !U.guide; }, 'Field guide (H)', label('?', COLR.tx), U.guide, helpY);
-    if (helpY === yB) xl = helpX + zb + g3;
+    let controlX = xl, controlY = yB;
+    function control(id, fn, tip, icon, on) {
+      if (controlY === yB && controlX + zb + g3 > Wr - 5 * s - rightW) {
+        controlX = 5 * s + iL; controlY -= zb + g3;
+      }
+      sq(id, controlX, zb, fn, tip, icon, on, controlY);
+      controlX += zb + g3;
+      if (controlY === yB) xl = controlX;
+    }
+    const musicIcon = (x, y) => {
+      const key = AU.musicMuted ? 'musicOff' : 'music', [width, height] = PX.iconSize(key);
+      const scale = Math.max(s, Math.floor(zb / 14));
+      PX.icon(c, key, x + Math.round((zb - width * scale) / 2), y + Math.round((zb - height * scale) / 2), scale);
+    };
+    control('music', toggleMusic, AU.musicMuted ? 'Music is off (B)' : 'Music is on (B)', musicIcon, !AU.musicMuted);
+    control('quality', toggleQuality, R.hd ? 'HD quality (Q)' : 'Classic quality (Q)', label(R.hd ? 'HD' : 'SD', R.hd ? COLR.amber : COLR.tx), R.hd);
+    control('language', toggleLanguage, I18N.lang === 'zh' ? 'English (L)' : '中文 (L)', label(I18N.lang === 'zh' ? '中' : 'EN', COLR.tx), false);
+    control('guide', openGuide, 'Field guide (H)', label('?', COLR.tx), U.guide);
     let xr = Wr - 5 * s - zb; const cur = camZoomNow();
     if (nR === 3) { sq('full', xr, zb, toggleFull, 'Full screen', corners, false); xr -= zb + g3; }
     sq('zin', xr, zb, () => camZoomBy(1.5), 'Zoom in (+)', glyph('+', cur < 2.99 ? COLR.tx : '#5a5448'), false); xr -= zb + g3;
     sq('zout', xr, zb, () => camZoomBy(1 / 1.5), 'Zoom out (-)', glyph('-', cur > camZoomMin() + .01 ? COLR.tx : '#5a5448'), false);
-    let yUp = Math.min(langY, helpY) - g3;
+    let yUp = controlY - g3;
     if (CAM.man && play) {
       const lbl = 'Follow the fight', w = tw(lbl) + pad * 2, fits = xr - g3 - w >= xl, xf2 = fits ? xr - g3 - w : Wr - w - 5 * s, yf = fits ? yB + Math.round((zb - hB) / 2) : yB - g3 - hB, hotF = over(xf2, yf, w, hB);
       plate(xf2, yf, w, hB, hotF ? { bd: COLR.bdHi, bg: COLR.bg2 } : { bd: '#8a6a3a' }); text(lbl, xf2 + pad, yf + pad - s, COLR.tx);
@@ -458,7 +618,7 @@ const UI = (() => {
     } else {
       const first = U.titleT < 16, a = tch ? sat(Math.min(U.titleT - 7.2, first ? 1 : 3 - U.moved, U.manual && !first ? 0 : 1, 62 - U.titleT)) : sat(Math.min(U.titleT - 7.2, 3 - Math.min(U.moved, U.idle > 20 ? U.moved : 0) + (U.titleT < 18 ? 8 : 0)));
       if (a > .02 && !U.menu && !G.paused) {
-        const parts = (tch ? ['Tap a pad to build', 'Drag to look around', 'Pinch or double-tap to zoom'] : ['Click a pad to build', '1-6 pick a tower', match ? 'H opens the field guide' : 'Space calls the next wave', 'Wheel zooms, drag moves the view']).map(I18N.tr);
+        const parts = (tch ? ['Tap a pad to build', hero ? 'Move your hero on open ground' : 'Pinch or double-tap to zoom', 'Drag to look around'] : ['Click a pad to build', '1-6 pick a tower', hero ? 'Move your hero on open ground' : 'Wheel zooms, drag moves the view', match ? 'H opens the field guide' : 'Space calls the next wave']).map(I18N.tr);
         let lines = [parts.join(' · ')]; if (tw(lines[0]) + pad * 2 > boxW) { lines = parts.length > 3 ? [parts.slice(0, 2).join(' · '), parts.slice(2).join(' · ')] : parts; if (lines.some(l => tw(l) + pad * 2 > boxW)) lines = parts; }
         let w = 0; for (const l of lines) w = Math.max(w, tw(l)); w += pad * 2; const h = LH * lines.length + pad * 2 - s, hx = Math.round((iL + Wr - w) / 2), hy = yUp - h;
         if (w <= boxW) { c.globalAlpha = a; plate(hx, hy, w, h); lines.forEach((l, k) => text(l, hx + w / 2, hy + pad - s + k * LH, COLR.dim, { align: 'c' })); c.globalAlpha = 1; }
@@ -476,7 +636,7 @@ const UI = (() => {
     }
     if (U.msg) {
       const m = U.msg; m.t += R.frameDt; const a = sat(Math.min(m.t * 3, (m.dur - m.t) * 2));
-      if (m.t >= m.dur) U.msg = null; else { const msg = I18N.tr(m.text); let sc = s + (m.big ? 2 : 1); while (sc > 2 && PX.measure(msg) * sc + pad * 4 > Wr - iL - 6 * s) sc--; const w = PX.measure(msg) * sc + pad * 4, h = PX.LINE * sc + pad * 2; c.globalAlpha = a; const yb = Math.max(Math.round(H * .2), y0 + topH + 4 * s); plate(Math.round(W / 2 - w / 2), yb, w, h, { bd: m.big ? COLR.ember : COLR.bdHi }); PX.text(c, msg, W / 2, yb + pad, sc, m.big ? '#ffd9a8' : COLR.tx, { align: 'c' }); c.globalAlpha = 1; }
+      if (m.t >= m.dur) U.msg = null; else { const msg = preparing && match.reward && m.text === 'Fortify the pass' ? sub : I18N.tr(m.text); let sc = s + (m.big ? 2 : 1); while (sc > 2 && PX.measure(msg) * sc + pad * 4 > Wr - iL - 6 * s) sc--; const w = PX.measure(msg) * sc + pad * 4, h = PX.LINE * sc + pad * 2; c.globalAlpha = a; const yb = Math.max(Math.round(H * .2), y0 + topH + 4 * s); plate(Math.round(W / 2 - w / 2), yb, w, h, { bd: m.big ? COLR.ember : COLR.bdHi, passthrough: preparing }); PX.text(c, msg, W / 2, yb + pad, sc, m.big ? '#ffd9a8' : COLR.tx, { align: 'c' }); c.globalAlpha = 1; }
     }
     U.menuRect = null;
     if (U.menu && G.phase === 'play') {
@@ -558,7 +718,9 @@ const UI = (() => {
       c.globalAlpha = 1;
     }
     if (U.guide && match && match.state !== 'victory' && match.state !== 'defeat') {
-      const source = ['Field guide', '3 stages · up to 90s each', 'Stage 1: hold for 90s or clear all waves early.', 'Stages 2-3: defeat the boss after its vanguard.', 'When the boss falls, its escorts retreat.', 'Use the 15s breaks to build or upgrade.', 'Drummers within 4.5 units cut direct boss damage by 25%.', 'Use splash on the drummer or a counter rune on the boss.', 'Support targeting picks drummers, then necromancers.', 'Tap a tower to change its rune for free.', 'Wood: poison · Fire: burn', 'Earth: slow · Metal: bonus damage', 'Water: slow · enemy colors show elements', 'Hit the same enemy in order within 3s:', 'Wood > Fire > Earth > Metal > Water > Wood', 'Counters deal 15% more damage:', 'Wood > Earth > Water > Fire > Metal > Wood', 'Bosses resist slowing effects.'];
+      const source = U.guidePage === 0
+        ? ['Heroes and stages', hero ? I18N.tr(heroChoices[hero.kind].name) + ' · ' + I18N.tr(heroChoices[hero.kind].info) : 'Defend with towers alone.', 'Clear the first assault. Defeat the bosses in stages 2 and 3.', 'A boss breach ends the match. A fallen boss sends its escorts into retreat.', ...(hero ? ['Tap open ground to move your hero. Heroes attack automatically and return 10s after falling.'] : []), 'Build for 10s at the start and 15s between stages. Tap the prep panel to attack early.', 'All three preparations grant different rewards. Tower power and beacon ward last one stage.']
+        : ['Runes and tactics', 'Drummers within 4.5 units cut direct boss damage by 25%.', 'Use splash on the drummer or a counter rune on the boss.', 'Support targeting picks drummers, then necromancers.', 'Tap a tower to change its rune for free.', 'Wood: poison · Fire: burn', 'Earth: slow · Metal: bonus damage', 'Water: slow · enemy colors show elements', 'Hit the same enemy in order within 3s:', 'Wood > Fire > Earth > Metal > Water > Wood', 'Counters deal 15% more damage:', 'Wood > Earth > Water > Fire > Metal > Wood', 'Bosses resist slowing effects.'];
       const w = Math.min(Wr - iL - 12 * s, 210 * s), closeH = (tch ? 23 : 17) * s;
       let gs = s, lines = [];
       const makeLines = scale => { const out = []; for (const entry of source) { const str = I18N.tr(entry), chinese = /[\u2e80-\u9fff]/.test(str); let line = ''; for (const part of chinese ? [...str] : str.split(' ')) { const next = line ? line + (chinese ? '' : ' ') + part : part; if (line && PX.measure(next) * scale > w - pad * 2) { out.push(line); line = part; } else line = next; } if (line) out.push(line); } return out; };
@@ -566,15 +728,22 @@ const UI = (() => {
       const glh = PX.LINE * gs, h = pad * 3 + lines.length * glh + closeH, x = Math.round((iL + Wr - w) / 2), y = Math.max(3 * s, Math.round((H - h) / 2));
       c.fillStyle = 'rgba(4,7,12,.65)'; c.fillRect(0, 0, W, H); plate(x, y, w, h, {bd:COLR.bdHi, bg:COLR.bg2});
       lines.forEach((line, i) => PX.text(c, line, x + pad, y + pad + i * glh, gs, i === 0 ? COLR.amber : COLR.tx));
-      const cx = x + pad, cy = y + pad * 2 + lines.length * glh, cw = w - 2 * pad, hoverClose = over(cx, cy, cw, closeH);
-      plate(cx, cy, cw, closeH, {bd:COLR.bdHi, bg:hoverClose ? 'rgba(65,48,28,.98)' : COLR.bg});
-      text('Close guide', cx + cw / 2, cy + Math.round((closeH - LH) / 2), COLR.amber, {align:'c'});
+      const cx = x + pad, cy = y + pad * 2 + lines.length * glh, cw = Math.floor((w - 3 * pad) / 2);
       U.menuRect = {x:0, y:0, w:W, h:H}; U.hud.length = 0; U.btns.length = 0;
-      const close = {id:'close-guide', x:cx, y:cy, w:cw, h:closeH, fn:() => { U.guide = false; }}; U.btns.push(close); if (hoverClose) hot = close;
+      hot = null;
+      const guideButton = (id, x, caption, fn) => {
+        const hover = over(x, cy, cw, closeH);
+        plate(x, cy, cw, closeH, {bd:COLR.bdHi, bg:hover ? COLR.bg2 : COLR.bg});
+        let bs = s; while (bs > 1 && PX.measure(I18N.tr(caption)) * bs > cw - 4 * s) bs--;
+        PX.text(c, I18N.tr(caption), x + cw / 2, cy + Math.round((closeH - PX.LINE * bs) / 2), bs, COLR.amber, {align:'c'});
+        const button = {id, x, y:cy, w:cw, h:closeH, fn}; U.btns.push(button); if (hover) hot = button;
+      };
+      guideButton('guide-page', cx, U.guidePage ? 'Heroes and stages' : 'Runes and tactics', () => { U.guidePage = 1 - U.guidePage; });
+      guideButton('close-guide', cx + cw + pad, 'Close guide', () => { U.guide = false; });
     }
     if (match && (match.state === 'victory' || match.state === 'defeat')) {
       c.fillStyle = 'rgba(4,7,12,.64)'; c.fillRect(0, 0, W, H);
-      const reasons = {beacon:'The beacon fell', 'boss escaped':'A boss escaped', uncleared:'Time up: the boss survived'};
+      const reasons = {beacon:'The beacon fell', 'boss escaped':'A boss escaped'};
       const lines = [match.state === 'victory' ? 'Victory' : 'Defeat'];
       if (match.state === 'defeat' && reasons[match.failureReason]) lines.push(reasons[match.failureReason]);
       lines.push('Enemies defeated: ' + G.slain, 'Element reactions: ' + (G.elementCombos || 0), 'Reaction damage: ' + Math.round(G.elementDamage || 0));

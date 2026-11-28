@@ -92,6 +92,7 @@ function step(rdt) {
     if (G.phase === 'play' && !UI.intro) {
       updateWaves(dt); aiThink(dt);
       for (const t of G.towers) if (t.alive && G.phase === 'play') t.update(dt);
+      updateHero(dt);
       if (G.phase === 'play' && G.match.state === 'combat') updateUnits(dt);
       if (G.phase === 'play' && G.match.state === 'combat') updateProjectiles(dt);
     } else {
@@ -105,6 +106,7 @@ function step(rdt) {
     for (let i = G.mons.length - 1; i >= 0; i--) if (G.mons[i].dead) swapRemove(G.mons, i);
     for (const m of G.mons) drawMonster(m, G.t);
     for (const f of G.men) if (!f.dead) drawFootman(f);
+    drawHero();
     if (G.phase === 'play') {
       for (let i = 0; i < B.pads.length; i++) {
         const p = B.pads[i]; if (p.tower) continue;
@@ -140,7 +142,17 @@ function step(rdt) {
   collectMistLights();
   endParts(); endFX();
   UI.update(rdt);
-  if (AU.ready) { let lit = 0; for (const t of G.towers) if (t.alive && t.em.on > .5 && t.kind !== 'spire') lit++; AU.setAmbience(sat((.3 + lit * .06) * LT.beaconOn + .05), sat((G.phase === 'play' ? .5 : .85) * B.bio.wind), G.bossAlive && G.phase === 'play' ? 1 : 0); AU.update(rdt); }
+}
+
+function updateSceneAudio(dt) {
+  const paused = !!(document.hidden || G.paused || UI.guide || UI.intro);
+  AU.setPaused(paused);
+  if (!AU.ready || paused) return;
+  AU.setBiome(G.phase === 'play' ? G.B.bio.key : null);
+  let lit = 0;
+  for (const t of G.towers) if (t.alive && t.em.on > .5 && t.kind !== 'spire') lit++;
+  AU.setAmbience(sat((.3 + lit * .06) * LT.beaconOn + .05), sat((G.phase === 'play' ? .5 : .85) * G.B.bio.wind));
+  AU.update(dt);
 }
 
 let _last = 0, _acc = 0, _frames = 0, _slow = 0, _fast = 0, _hold = 0, _back = 12;
@@ -150,6 +162,7 @@ function frame(now) {
   const raw = (now - _last) / 1000, rdt = Math.min(.05, Math.max(.001, raw)); _last = now; R.frameDt = rdt;
   if (G.paused || UI.intro || UI.guide || document.hidden) { updateCamera(rdt); UI.update(rdt); }
   else advanceMatch(raw, step);
+  updateSceneAudio(rdt);
   R.fade = Math.min(1, R.fade + rdt * 1.6);
   applyCamera(); renderFrame(); UI.draw();
   if (document.hidden || raw > .25) { _acc = 0; _frames = 0; return; }
@@ -172,7 +185,7 @@ function boot() {
   try { R.hd = localStorage.getItem('cinderwatch.hd') !== '0'; } catch (e) {}
   if (window.matchMedia && matchMedia('(pointer: coarse)').matches && !HASH.noscale) R.quality = .85;
   if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) FX.shakeK = .25;
-  initRenderer(); initMaterials(); resizeRenderer(); initLights(); initFX(); initWeather(); initKits(); UI.init();
+  initRenderer(); initMaterials(); resizeRenderer(); initLights(); initFX(); initWeather(); initKits(); initHeroArt(); UI.init();
   KIT.marker = new PartBatch(S => {
     const gold = mulC(COL.gold, .85), amber = C(0xc9682a);
     S.box(.08, 1.15, .08, 0, .57, 0, COL.woodD, { l: L_WOOD, r: [0, 0, .05] }); S.cone(.07, .14, .03, 1.2, 0, COL.brass, { n: 4, l: L_METAL, emis: .05 });
@@ -184,8 +197,13 @@ function boot() {
   { const bi = HASH.biome === undefined ? -1 : BIOMES.findIndex(b => b.key === HASH.biome || b.name.toLowerCase() === String(HASH.biome).toLowerCase()); BIOME.start = (bi >= 0 ? bi : HASH.biome !== undefined && isFinite(+HASH.biome) ? +HASH.biome : HASH.seed ? 0 : Math.floor(Math.random() * BIOMES.length)) - G.boardIndex; }
   const B = G.B = buildBoard(G.boardSeed++, G.boardIndex++);
   R.scene.add(B.group); activateBoard(B, true);
-  beginBattle(true);
-  if (!HASH.manual && !HASH.ff && !HASH.demo) {
+  const autoStart = HASH.manual || HASH.ff || HASH.demo;
+  // Scripted showcases reproduce their supplies; a new player run draws a
+  // fresh supply deck even when replaying the same map.
+  beginBattle(autoStart ? B.seed : Math.floor(Math.random() * 0x100000000));
+  if (HASH.hero) selectHero(HASH.hero);
+  if (autoStart) beginOpeningPreparation();
+  else {
     UI.openDeployment();
     step(0);
   }
@@ -194,13 +212,14 @@ function boot() {
   if (window.visualViewport) window.visualViewport.addEventListener('resize', resizeRenderer);
   R.canvas.addEventListener('webglcontextlost', e => e.preventDefault());
   R.canvas.addEventListener('webglcontextrestored', () => location.reload());
-  document.addEventListener('visibilitychange', () => { AU.setPaused(document.hidden); UI.dropTouches(); if (!document.hidden) { _last = performance.now(); UI.keepAwake(); } });
+  document.addEventListener('visibilitychange', () => { updateSceneAudio(0); UI.dropTouches(); if (!document.hidden) { _last = performance.now(); UI.keepAwake(); } });
   window.addEventListener('blur', () => UI.dropTouches());
   for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => setTimeout(resizeRenderer, 60));
-  window.__cw = { G, R, CAM, UI, LT, FX, AI, PX, MON, step, setPhase, spawnMonster, hitMonster, MAT,
+  window.__cw = { G, R, CAM, UI, LT, FX, AI, PX, MON, step, setPhase, spawnMonster, hitMonster, selectHero, commandHero, commandHeroScreen, skipPreparation, MAT,
     tick(dt, render) {
       R.frameDt = dt;
       if (!UI.intro) advanceMatch(dt, step);
+      updateSceneAudio(dt);
       R.fade = 1; applyCamera(); if (render) renderFrame(); UI.draw();
     },
     bench(n = 40) { const gl = R.renderer.getContext(), px = new Uint8Array(4); applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let i = 0; i < n; i++) { applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } return +((performance.now() - t0) / n).toFixed(2); },
