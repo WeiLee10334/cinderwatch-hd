@@ -1,0 +1,6 @@
+source/
+__pycache__/
+tools/shots/
+.openai/
+dist/
+HD-README.md
