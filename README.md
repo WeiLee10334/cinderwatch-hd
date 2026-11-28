@@ -8,7 +8,7 @@ Cinderwatch HD 是以 [kevintngo 的 Cinderwatch](https://github.com/kevintngo/c
 
 ## 開始遊戲
 
-以支援 WebGL 2 的瀏覽器開啟 [index.html](index.html)，也可以直接雙擊該檔案。GitHub Pages 網址為 https://weilee10334.github.io/cinderwatch-hd/，上線狀態待確認。遊戲不需要安裝套件或連線下載素材。瀏覽器通常會在第一次點擊或按鍵後才啟用聲音。
+[開啟線上遊戲](https://weilee10334.github.io/cinderwatch-hd/)。也可以將專案下載到電腦，直接以支援 WebGL 2 的瀏覽器開啟根目錄的 index.html。遊戲不需要安裝套件或連線下載素材。瀏覽器通常會在第一次點擊或按鍵後才啟用聲音。
 
 ## 操作方式
 
