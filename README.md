@@ -4,6 +4,8 @@ Cinderwatch HD 是以 [kevintngo 的 Cinderwatch](https://github.com/kevintngo/c
 
 本版本預設採用較高的內部渲染解析度，減少畫面顆粒及色階量化，並保留自動調整畫質的機制。效能不足時，遊戲會降低內部解析度；實際解析度也會受視窗尺寸與裝置效能影響。按畫面下方的 **HD／SD** 按鈕或鍵盤 **Q** 可切換高畫質與原版風格，設定會儲存在瀏覽器中。
 
+遊戲預設顯示繁體中文；按畫面下方的 **中／EN** 按鈕或鍵盤 **L** 可切換英文，語言設定會儲存在瀏覽器中。
+
 本版本使用 **WebGL 2**，尚未移植至 WebGPU。提高解析度可能增加顯示卡負擔；若畫面不流暢，可切換為 SD。
 
 ## 開始遊戲
@@ -24,6 +26,7 @@ Cinderwatch HD 是以 [kevintngo 的 Cinderwatch](https://github.com/kevintngo/c
 | P | 暫停或繼續 |
 | Tab | 切換 1、2、3 倍速 |
 | Q | 切換 HD／SD 畫質 |
+| L | 切換繁體中文／英文 |
 | M | 靜音或開啟聲音 |
 | 滑鼠滾輪、+／− | 縮放畫面 |
 | 拖曳地面、方向鍵或 WASD | 移動畫面 |
@@ -45,3 +48,9 @@ python tools/build.py
 ## 來源與授權
 
 本作品改作自 [Cinderwatch](https://github.com/kevintngo/cinderwatch)，原作者為 kevintngo，採用 MIT 授權；原始版權與授權條款見 [LICENSE](LICENSE)。內含的 Three.js 授權見 [vendor/LICENSE-three.txt](vendor/LICENSE-three.txt)。
+
+## English
+
+[Play Cinderwatch HD](https://weilee10334.github.io/cinderwatch-hd/). The game starts in Traditional Chinese. Press **L** or click **中 / EN** to switch languages; your preference is saved in the browser. Press **Q** to toggle HD/SD. Click an empty pad to build and take command, or press **C** to return control to the AI.
+
+This is a WebGL 2, single-file static game based on [Cinderwatch by kevintngo](https://github.com/kevintngo/cinderwatch). Run `python tools/build.py` to rebuild `index.html`. See LICENSE and vendor/LICENSE-three.txt for the MIT notices.

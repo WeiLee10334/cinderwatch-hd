@@ -127,8 +127,13 @@ const PX = (() => {
   for (const ch in SRC) glyphs.set(ch, parse(SRC[ch]));
   const UNKNOWN = parse(UNKNOWN_SRC);
 
+  const cjk = str => /[\u2e80-\u9fff\uf900-\ufaff]/.test(str);
+  const cjkFont = size => `bold ${size}px "Microsoft JhengHei", "Noto Sans CJK TC", "PingFang TC", sans-serif`;
+  const measureCtx = document.createElement('canvas').getContext('2d');
+  measureCtx.font = cjkFont(9);
   function measure(str) {
     str = String(str);
+    if (cjk(str)) return measureCtx.measureText(str).width;
     let w = 0, n = 0;
     for (const ch of str) { w += (glyphs.get(ch) || UNKNOWN).w + GAP; n++; }
     return n ? w - GAP : 0;
@@ -184,6 +189,15 @@ const PX = (() => {
     if (!str.length) return 0;
     s = Math.max(1, Math.round(s || 1));
     const op = opts || NOOPT;
+    if (cjk(str)) {
+      const wpx = measure(str) * s;
+      let dx = x; if (op.align === 'c') dx -= wpx / 2; else if (op.align === 'r') dx -= wpx;
+      const a = op.alpha === undefined ? 1 : op.alpha; if (a <= 0) return wpx;
+      ctx.save(); ctx.globalAlpha *= a; ctx.font = cjkFont(9 * s); ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+      ctx.lineJoin = 'round'; if (op.outline) { ctx.strokeStyle = op.outline; ctx.lineWidth = Math.max(1, s); ctx.strokeText(str, Math.round(dx), Math.round(y)); }
+      if (op.shadow) { ctx.shadowColor = op.shadow; ctx.shadowOffsetX = s; ctx.shadowOffsetY = s; }
+      ctx.fillStyle = color || '#ffffff'; ctx.fillText(str, Math.round(dx), Math.round(y)); ctx.restore(); return wpx;
+    }
     const e = run(str, color || '#ffffff', op.shadow || '', op.outline || '');
     const wpx = e.w * s;
     let dx = x;
