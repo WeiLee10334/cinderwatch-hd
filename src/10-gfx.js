@@ -197,6 +197,9 @@ roughnessFactor = clamp(vSurf.y * (1.15 - 0.3 * cwT.a), 0.045, 1.0);
 ${water ? `if (uWat.x > 0.5 && uWat.x < 1.5) roughnessFactor = mix(0.09, 0.62, wMask);
 else if (uWat.x > 1.5 && uWat.x < 2.5) roughnessFactor = mix(0.55, 0.96, wMask);
 else if (uWat.x > 2.5) roughnessFactor = mix(roughnessFactor, 0.9, wMask);` : ''}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+${water ? '' : `float cwMetal = 1.0 - step(0.5, abs(cwL - ${L_METAL}.0));
+metalnessFactor = cwMetal * mix(0.62, 0.24, roughnessFactor);`}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 ${water ? `{
   float h0 = cwRipple(vTuv, wFlow, vSurf.z) + wMask * uWat.w;
@@ -215,6 +218,7 @@ ${world ? `if (uCover.x > 0.001) {
   if (cwL > 3.5 && cwL < 4.5) cv *= uCover.w * smoothstep(0.8, 0.25, cwH0 - (n1 - 0.5) * 0.9);
   cv *= uCover.x * (1.0 - clamp(vSurf.w * 40.0, 0.0, 1.0));
   diffuseColor.rgb = mix(diffuseColor.rgb, uCoverCol * (0.9 + 0.2 * n1), cv);
+  metalnessFactor *= 1.0 - cv;
   roughnessFactor = mix(roughnessFactor, uCoverP.x, cv);
   normal = normalize(mix(normal, nonPerturbedNormal, cv * uCoverP.y));
   float ch = nn * uCoverP.z + sin(dot(vWpos.xz, vec2(5.1, 3.3)) + n1 * 7.0) * uCoverP.w;
@@ -223,8 +227,14 @@ ${world ? `if (uCover.x > 0.001) {
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += diffuseColor.rgb * vSurf.w * 6.0;
 ${water ? 'if (uWat.x > 1.5 && uWat.x < 2.5) totalEmissiveRadiance += mix(vec3(0.7, 0.07, 0.008), vec3(1.45, 0.42, 0.05), wHeat * wHeat) * (1.0 - wMask) + vec3(0.1, 0.012, 0.0) * wMask * (0.3 + wn2);' : ''}
-${inst ? 'totalEmissiveRadiance += vec3(1.0, 0.8, 0.55) * vFlash * 0.55;' : ''}`)
-      .replace('#include <opaque_fragment>', `${water ? 'outgoingLight += uSky * (0.4 + 4.0 * pow(1.0 - clamp(normal.z, 0.0, 1.0), 2.0)) * (1.5 - 0.6 * min(vSurf.z, 1.0)) * (1.0 - wMask * 0.8);' : ''}
+${inst ? `float hitRim = 1.0 - clamp(normal.z, 0.0, 1.0);
+totalEmissiveRadiance += vec3(1.0, 0.72, 0.4) * vFlash * (0.08 + 0.58 * hitRim * hitRim);` : ''}`)
+      .replace('#include <opaque_fragment>', `${water ? 'outgoingLight += uSky * (0.4 + 4.0 * pow(1.0 - clamp(normal.z, 0.0, 1.0), 2.0)) * (1.5 - 0.6 * min(vSurf.z, 1.0)) * (1.0 - wMask * 0.8);' : `if (metalnessFactor > 0.0) {
+  // Orthographic view: the incident direction is constant in view space.
+  vec3 reflected = inverseTransformDirection(reflect(vec3(0.0, 0.0, -1.0), normal), viewMatrix);
+  float skyBand = smoothstep(-0.18, 0.52, reflected.y);
+  outgoingLight += diffuseColor.rgb * (vec3(0.05) + 4.0 * uSky) * skyBand * metalnessFactor;
+}`}
 #include <opaque_fragment>`);
   };
   return mat;

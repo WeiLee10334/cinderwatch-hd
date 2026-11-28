@@ -21,16 +21,20 @@ function applyCamera() {
 function updateCamera(dt) {
   // Keep the selected tower's menu under the pointer while the battle continues.
   if (UI.menu && !CAM.man) return;
-  const B = G.B; let wx = 0, wz = 0, ws = 7, boss = false;
+  const spectating = !UI.playerActive();
+  let wx = 0, wz = 0, ws = spectating ? 3 : 7, boss = false, active = false;
   if (G.phase === 'play' || G.phase === 'defeat') {
     for (const m of G.mons) {
       if (m.dead || (!m.vis && !m.fly)) continue;
+      active = true;
       let w = 1 + 2.5 * m.prog; if (m.foe) w *= 2.4; if (m.flash > 0) w *= 1.5; if (m.def.boss) { w *= 16; boss = true; }
       wx += m.x * w; wz += m.z * w; ws += w;
     }
     for (const t of G.towers) if (t.recent > 5) { const w = Math.min(4, t.recent / 20); wx += t.x * w; wz += t.z * w; ws += w; }
   }
-  let tx = wx / ws, tz = wz / ws; const l = Math.hypot(tx, tz), lim = lerp(10.5, 6.5, smooth(.62, 1.15, CAM.aspect)); if (l > lim) { tx *= lim / l; tz *= lim / l; }
+  let tx = wx / ws, tz = wz / ws;
+  const l = Math.hypot(tx, tz), lim = spectating ? 13 : lerp(10.5, 6.5, smooth(.62, 1.15, CAM.aspect));
+  if (l > lim) { tx *= lim / l; tz *= lim / l; }
   const away = G.phase === 'clear' || G.phase === 'crumble' || G.phase === 'rise';
   if (away) { tx = 0; tz = 0; }
   CAM.fx = damp(CAM.fx, tx, .9, dt); CAM.fz = damp(CAM.fz, tz, .9, dt);
@@ -40,7 +44,11 @@ function updateCamera(dt) {
   if (CAM.man) { CAM.x = CAM.sx = CAM.mx; CAM.z = CAM.sz = CAM.mz; CAM.zoom = CAM.mzoom; }
   else {
     CAM.x = CAM.sx; CAM.z = CAM.sz;
-    const zt = away ? .62 : (G.phase === 'defeat' ? .92 : (boss ? 1.14 : 1));
+    let zt = 1;
+    if (away) zt = .62;
+    else if (G.phase === 'defeat') zt = .92;
+    else if (spectating && active) zt = boss ? 1.58 : 1.28;
+    else if (boss) zt = 1.14;
     CAM.zoom = damp(CAM.zoom, zt, zt < CAM.zoom ? 1.1 : .7, dt);
   }
   CAM.y = damp(CAM.y, away ? -2.2 : .4, 1, dt);
@@ -89,12 +97,14 @@ function step(rdt) {
     for (const m of G.mons) drawMonster(m, G.t);
     for (const f of G.men) if (!f.dead) drawFootman(f);
     if (G.phase === 'play') {
-      const k0 = (G.gold >= 70 ? 1 : .5) * (UI.manual ? 1.25 : 1);
       for (let i = 0; i < B.pads.length; i++) {
         const p = B.pads[i]; if (p.tower) continue;
         _mm.compose(_mv.set(p.x, p.y, p.z), _mq.setFromAxisAngle(_upv, p.face + Math.sin(G.t * 1.3 + i * 2.1) * .3), _ms); KIT.marker.put(_mm, 0, null);
-        const w = .5 + .5 * Math.sin(G.t * 2.1 + i * 1.7), sz = 3.7 + .25 * w, a = (.55 + .45 * w) * k0;
-        FX.add.push(p.x, p.y + .07, p.z, sz, sz, 0, 0, 2.6, 1.6, .55, a, 4, 0, .52, 1);
+        if (UI.manual) {
+          const wave = .5 + .5 * Math.sin(G.t * 2.1 + i * 1.7), size = 3.4 + .18 * wave;
+          const alpha = (.18 + .12 * wave) * (G.gold >= 70 ? 1 : .5);
+          FX.add.push(p.x, p.y + .07, p.z, size, size, 0, 0, 2.6, 1.6, .55, alpha, 4, 0, .52, 1);
+        }
       }
     }
   }

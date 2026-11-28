@@ -114,13 +114,13 @@ uniform vec3 uLightPos[${12}]; uniform vec3 uLightCol[${12}]; uniform vec3 uAmb;
 #endif
 void main(){
   vUv = position.xy; vCol = iCol; vMisc = iMisc;
-  vec2 q = position.xy; q.y += iSize.w;
-  float c = cos(iSize.z), s = sin(iSize.z); q = vec2(q.x * c - q.y * s, q.x * s + q.y * c) * iSize.xy * 0.5;
+  vec2 q = position.xy; q.y += iSize.w; q *= iSize.xy * 0.5;
+  float c = cos(iSize.z), s = sin(iSize.z); q = vec2(q.x * c - q.y * s, q.x * s + q.y * c);
   #ifdef LIT
   vec3 L = uAmb; for (int i = 0; i < 12; i++) { vec3 d = uLightPos[i] - iPos; L += uLightCol[i] / (dot(d, d) + 3.0); }
   vCol.rgb *= L;
   #endif
-  if (iMisc.w > 0.5) { gl_Position = projectionMatrix * viewMatrix * vec4(iPos + vec3(q.x, 0.0, q.y), 1.0); }
+  if (iMisc.w > 0.5) { gl_Position = projectionMatrix * viewMatrix * vec4(iPos + vec3(q.x, 0.0, -q.y), 1.0); }
   else { vec4 mv = viewMatrix * vec4(iPos, 1.0); mv.xy += q; gl_Position = projectionMatrix * mv; }
 }`;
 const SPR_NOISE = `
@@ -148,21 +148,63 @@ void main(){
   }
   else if (type == 2) { a = pow(max(0.0, 1.0 - r), 2.4); }
   else if (type == 3) {
-    float n = noise(p * 2.4 + seed * 13.0 + vec2(0.0, -age * 1.6)) * 0.6 + noise(p * 5.2 - seed * 7.0) * 0.4;
-    float d = (1.0 - r) + (n - 0.5) * 0.95 - age * 0.95;
-    a = smoothstep(0.02, 0.1, d);
-    vec3 hot = mix(vec3(0.9, 0.2, 0.03), vec3(1.0, 0.62, 0.16), smoothstep(0.16, 0.24, d));
-    hot = mix(hot, vec3(1.1, 0.95, 0.7), smoothstep(0.42, 0.52, d));
-    col *= hot * (1.0 - age * 0.55);
+    vec2 plume = p * vec2(1.1, 0.96) + vec2(0.0, -age * 0.30);
+    float n = noise(plume * 3.0 + seed * 13.0 - vec2(0.0, age * 2.0));
+    n = n * 0.64 + noise(plume * 8.0 + n * 2.4 + seed) * 0.36;
+    float heat = (1.0 - length(plume)) + (n - 0.5) * 0.92 - age * 0.78;
+    a = smoothstep(0.06, 0.32, heat) * (1.0 - smoothstep(0.75, 1.0, r));
+    vec3 hot = mix(vec3(0.87, 0.10, 0.013), vec3(1.06, 0.44, 0.06), smoothstep(0.16, 0.54, heat));
+    col *= mix(hot, vec3(1.1, 0.88, 0.61), smoothstep(0.42, 0.8, heat));
   }
   else if (type == 4) { float R0 = 0.25 + 0.75 * sqrt(age); a = smoothstep(0.14, 0.0, abs(r - R0)) * (1.0 - age) * (1.0 - age); }
   else if (type == 5) { float th = atan(p.y, p.x); a = pow(max(0.0, 1.0 - r), 1.6) * (0.25 + 0.75 * pow(abs(cos(th * 2.5 + seed)), 6.0)) * (1.0 - age); a += pow(max(0.0, 1.0 - r * 2.2), 2.0); }
   else if (type == 6) { a = smoothstep(1.0, 0.0, abs(p.y)) * smoothstep(1.0, 0.3, abs(p.x)); }
   else if (type == 7) {
-    float th = atan(p.y, p.x), front = mix(-1.5, 1.5, smoothstep(0.0, 0.55, age));
-    float band = smoothstep(0.5, 0.74, r) * smoothstep(1.0, 0.9, r);
-    float trail = smoothstep(front - 1.5, front, th) * step(th, front) * step(-1.6, th);
-    a = band * trail * (1.0 - smoothstep(0.45, 1.0, age));
+    float th = atan(p.y, p.x), front = mix(-1.7, 1.55, smoothstep(0.0, 0.59, age));
+    float behind = front - th, tap = clamp(behind / 1.85, 0.0, 1.0);
+    float band = 0.86 - tap * 0.19 + 0.026 * sin(3.0 * th);
+    float edge = 1.0 - smoothstep(0.012, 0.052 + 0.064 * (1.0 - tap), abs(r - band));
+    float veil = (1.0 - smoothstep(0.0, 0.16, abs(r - band + 0.09))) * 0.32;
+    a = (edge + veil) * (1.0 - tap * tap) * smoothstep(-0.09, 0.06, behind) * smoothstep(-1.8, -1.35, th) * (1.0 - smoothstep(0.46, 1.0, age));
+  }
+  else if (type >= 8 && type <= 12) {
+    // Each elemental reaction has its own expanding silhouette.
+    float theta = atan(p.y, p.x), reach = 0.27 + 0.67 * sqrt(age);
+    float u = r / max(reach, 0.001), angle = theta + seed;
+    float envelope = smoothstep(0.05, 0.26, u) * (1.0 - smoothstep(0.79, 1.0, u));
+    if (type == 8) { // Wood: four curling shoots, with paired leaves.
+      float branch = angle * 4.0 + u * 3.2;
+      float stem = exp(-8.0 * abs(sin(branch * 0.5)) * (0.6 + u));
+      float leaf = pow(max(0.0, cos(branch + sin(u * 11.0) * 0.92)), 8.0);
+      a = envelope * (stem + leaf * pow(abs(sin(u * 9.5)), 4.0));
+    } else if (type == 9) { // Fire: asymmetric rising tongues with a white ignition point.
+      float wave = sin(angle * 5.0 - u * 2.9) * 0.08 + sin(angle * 3.0 + age * 4.5) * 0.07;
+      float flame = 0.65 + wave + 0.17 * noise(p * 6.0 + seed - vec2(0.0, age * 3.0));
+      a = (1.0 - smoothstep(0.045, 0.18, abs(u - flame))) * (0.40 + 0.60 * noise(p * 7.0 + seed));
+      a += 0.70 * exp(-8.0 * u);
+    } else if (type == 10) { // Earth: radiating faults and one broken outer rim.
+      float bend = sin(floor(u * 4.0) * 2.1 + seed) * 0.22;
+      float fissure = 1.0 - smoothstep(0.04, 0.25, abs(sin(angle * 3.0 + bend)));
+      a = envelope * fissure + 0.52 * (1.0 - smoothstep(0.012, 0.07, abs(u - 0.85 - bend * 0.12))) * smoothstep(-0.18, 0.3, cos(angle * 7.0));
+    } else if (type == 11) { // Metal: six tapering shards detach from the point of impact.
+      float ray = abs(sin(angle * 3.0 + 0.18));
+      float width = max(0.0, 1.0 - abs(u - 0.60) * 3.05);
+      a = width * (1.0 - smoothstep(0.045, 0.28, ray / max(0.08, width)));
+    } else { // Water: two displaced wavefronts.
+      float shift = 0.032 * sin(angle * 3.0 + age * 8.0);
+      float outer = 1.0 - smoothstep(0.015, 0.080, abs(u - 0.85 - shift));
+      float inner = 1.0 - smoothstep(0.012, 0.055, abs(u - 0.49 + shift));
+      a = outer * (0.66 + 0.34 * cos(angle)) + 0.56 * inner;
+    }
+    a *= 1.0 - smoothstep(0.46, 1.0, age);
+  }
+  else if (type == 13) { // Blast: a rippling pressure front and its reflected inner ring.
+    float radius = 0.14 + 0.79 * sqrt(age);
+    float ripple = (noise(p * 6.0 + seed) - 0.5) * (0.08 + age * 0.06);
+    float ring = abs(r - radius + ripple);
+    a = (1.0 - smoothstep(0.013, 0.08, ring)) * (0.5 + 0.5 * noise(p * 4.0 - seed));
+    a += 0.4 * (1.0 - smoothstep(0.015, 0.05, abs(r - radius * 0.78 + ripple * 0.6)));
+    a *= 1.0 - smoothstep(0.35, 1.0, age);
   }
   gl_FragColor = vec4(col * a * vCol.a, 1.0);
 }`;
@@ -173,7 +215,6 @@ void main(){
   float seed = vMisc.y, age = vMisc.z; vec2 p = vUv; float r = length(p);
   float n = noise(p * 1.7 + seed * 9.0 + vec2(0.0, -age * 0.6)) * 0.65 + noise(p * 3.9 + seed * 5.0) * 0.35;
   float a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.9);
-  a = floor(a * 4.0 + 0.5) / 4.0;
   gl_FragColor = vec4(vCol.rgb * (0.7 + 0.5 * n), a * vCol.a);
 }`;
 
@@ -221,7 +262,7 @@ class SegBatch {
       vertexShader: `attribute vec4 iA; attribute vec4 iB; attribute vec4 iCol; varying vec4 vCol; varying vec2 vUv;
 void main(){ vec4 a = viewMatrix * vec4(iA.xyz, 1.0), b = viewMatrix * vec4(iB.xyz, 1.0); vec2 d = b.xy - a.xy; float l = max(length(d), 1e-4); vec2 nrm = vec2(-d.y, d.x) / l;
   vec4 p = mix(a, b, position.x); p.xy += nrm * position.y * mix(iA.w, iB.w, position.x); vCol = iCol; vUv = position.xy; gl_Position = projectionMatrix * p; }`,
-      fragmentShader: `precision highp float; varying vec4 vCol; varying vec2 vUv; void main(){ float a = 1.0 - abs(vUv.y); a = a * a * (3.0 - 2.0 * a); gl_FragColor = vec4(vCol.rgb * vCol.a * (0.35 + 0.65 * a) * step(0.0, a), 1.0); }`,
+      fragmentShader: `precision highp float; varying vec4 vCol; varying vec2 vUv; void main(){ float edge = 1.0 - smoothstep(0.10, 1.0, abs(vUv.y)); gl_FragColor = vec4(vCol.rgb * vCol.a * edge, 1.0); }`,
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     });
     this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 5; this.geo = g;
@@ -284,6 +325,69 @@ const FX = {
   add: null, alpha: null, segs: null, decals: null,
   parts: [], smokes: [], flames: [], timed: [], bolts: [], shake: 0, shakeK: 1, shakeX: 0, shakeY: 0, groundAt: () => 0,
 };
+const COMBAT_AMBER = [3.4, 1.12, .22], COMBAT_ARC = [.52, 1.1, 2.8], COMBAT_STEEL = [2.5, 2.75, 3.0];
+const muzzleJets = Array.from({ length: 16 }, () => ({ life: 0 }));
+const boltPool = Array.from({ length: 96 }, () => ({ points: new Float32Array(25 * 3) }));
+const visualRng = makeRng(0xBC712);
+let muzzleCursor = 0;
+function combatInk(tower, fallback) {
+  const rune = tower && ELEMENTS[tower.element];
+  return rune ? rune.rgb : fallback;
+}
+function fxMuzzle(x, y, z, dx, dz, tower) {
+  const jet = muzzleJets[muzzleCursor];
+  muzzleCursor = (muzzleCursor + 1) % muzzleJets.length;
+  jet.x = x; jet.y = y; jet.z = z; jet.dx = dx; jet.dz = dz; jet.ink = combatInk(tower, COMBAT_AMBER);
+  jet.life = .19;
+}
+function drawMuzzleJets(dt) {
+  for (const jet of muzzleJets) {
+    if (jet.life <= 0) continue;
+    const age = 1 - jet.life / .19, power = (1 - age) ** 2, ink = jet.ink;
+    jet.life -= dt;
+    // Three gas tongues expand along the inclined barrel, a white core with colored edges.
+    for (let i = -1; i <= 1; i++) {
+      const side = i * (.10 + .24 * age), reach = (.48 + 1.15 * Math.sqrt(age)) * (i ? .67 : 1);
+      const nx = jet.x + jet.dx * reach + jet.dz * side, nz = jet.z + jet.dz * reach - jet.dx * side;
+      const ny = jet.y + reach * .42 + (i ? .04 : 0);
+      FX.segs.push(jet.x, jet.y, jet.z, .17, nx, ny, nz, .012, 3.4 + ink[0] * .48, 1.42 + ink[1] * .35, .4 + ink[2] * .35, power);
+      if (i === 0) FX.segs.push(jet.x, jet.y, jet.z, .072, nx, ny, nz, .002, 5.0, 3.5, 2.2, power);
+    }
+  }
+}
+// Sample the actual ballistic curve. The number of segments stays fixed at every frame rate.
+function drawShotTrail(shot, shell) {
+  const ink = combatInk(shot.tower, COMBAT_AMBER), age = Math.min(shot.t / shot.T, 1);
+  const tail = Math.min(age, (shell ? .30 : .17) / shot.T), count = shell ? 6 : 4;
+  const width = shell ? .105 : .074;
+  let ax = shot.x, ay = shot.y, az = shot.z;
+  for (let i = 1; i <= count; i++) {
+    const t = i / count, u = age - tail * t, strength = 1 - (i - .5) / count;
+    const bx = lerp(shot.x0, shot.tx, u), bz = lerp(shot.z0, shot.tz, u);
+    const by = lerp(shot.y0, shot.ty, u) + shot.arc * 4 * u * (1 - u);
+    FX.segs.push(ax, ay, az, width * (1.15 - t + 1 / count), bx, by, bz, width * (1.15 - t),
+      ink[0], ink[1], ink[2], .92 * strength);
+    if (i <= 2) FX.segs.push(ax, ay, az, width * .33, bx, by, bz, width * .18, 3.4, 2.7, 1.9, strength);
+    ax = bx; ay = by; az = bz;
+  }
+  const size = shell ? .54 : .34;
+  FX.add.push(shot.x, shot.y, shot.z, size, size, 0, 0, 2.2 + ink[0], 1.6 + ink[1], 1.2 + ink[2], .96, 0, 0, 0, 0);
+}
+function drawSpireCharge(p, charge, tower) {
+  if (charge < .48) return;
+  const k = (charge - .48) / .52, c = combatInk(tower, COMBAT_ARC), radius = .51 * (1 - k) + .26;
+  // Three filaments tighten around the casting crystal before the discharge.
+  for (let i = 0; i < 3; i++) {
+    let theta = G.t * 5.1 + i * TAU / 3;
+    let ax = p.x + radius * Math.cos(theta), ay = p.y - .26, az = p.z + radius * Math.sin(theta);
+    for (let j = 1; j <= 3; j++) {
+      theta += .43;
+      const r = radius * (1 - j * .17), bx = p.x + r * Math.cos(theta), bz = p.z + r * Math.sin(theta), by = ay + .17;
+      FX.segs.push(ax, ay, az, .019 + j * .008, bx, by, bz, .029 + j * .008, .5 + c[0] * .55, .75 + c[1] * .55, 1.7 + c[2] * .55, k);
+      ax = bx; ay = by; az = bz;
+    }
+  }
+}
 function initFX() {
   FX.add = new SpriteBatch(2600, false); FX.alpha = new SpriteBatch(700, true); FX.segs = new SegBatch(600); FX.decals = new DecalBatch(40);
   R.scene.add(FX.add.mesh, FX.alpha.mesh, FX.segs.mesh, FX.decals.mesh);
@@ -310,20 +414,36 @@ function fxDust(x, y, z, n, size, o = {}) {
   for (let i = 0; i < n; i++) { const a = rnd() * TAU, s = rr(.3, 1) * (o.speed || 1.3); fxSmoke(x + Math.cos(a) * size * .3, y + rr(0, .15), z + Math.sin(a) * size * .3, Math.cos(a) * s, rr(.2, .7) * (o.up || 1), Math.sin(a) * s, rr(.5, 1.1) * (o.life || 1), size * rr(.5, .9), size * 1.2, c[0], c[1], c[2], o.a || .5, { drag: 2.4 }); }
 }
 function fxTimed(type, x, y, z, w, h, r, g, b, a, life, o = {}) {
+  if (FX.timed.length >= 320) return;
   FX.timed.push({ type, x, y, z, w, h, r, g, b, a, life, max: life, rot: o.rot || 0, ground: o.ground ? 1 : 0, grow: o.grow || 0, seed: rnd() * 50, anchor: o.anchor || 0 });
 }
 function fxExplosion(x, y, z, sc = 1) {
   lightFlash(x, y + 1.1, z, 0xffb060, 520 * sc * sc, .4, 20 + sc * 6);
   fxTimed(3, x, y + .45 * sc, z, 2.6 * sc, 2.6 * sc, 5.0, 4.2, 3.2, 1, .42, { grow: 1.3 });
   fxTimed(5, x, y + .4 * sc, z, 4.2 * sc, 4.2 * sc, 3.5, 2.4, 1.2, 1, .12);
-  fxTimed(4, x, y + .08, z, 5.4 * sc, 5.4 * sc, 1.6, 1.0, .5, .55, .4, { ground: true });
+  fxTimed(13, x, y + .08, z, 4.7 * sc, 4.7 * sc, 2.4, 1.3, .58, .86, .46, { ground: true });
   fxSparks(x, y + .2, z, Math.round(22 * sc), 7.5 * sc, 3.2, 1.7, .5, { size: .08 });
   for (let i = 0; i < 9 * sc; i++) { const a = rnd() * TAU, s = rr(.4, 1.6) * sc; fxSmoke(x + Math.cos(a) * .3, y + rr(.2, .7), z + Math.sin(a) * .3, Math.cos(a) * s, rr(.6, 1.7), Math.sin(a) * s, rr(1.6, 3.4), rr(.7, 1.1) * sc, 1.5 * sc, .2, .19, .19, .62, { drag: 1.5, rise: .25 }); }
   fxDust(x, y, z, 6, .9 * sc, { speed: 2.6 });
   FX.shake = Math.min(1.2, FX.shake + .32 * sc);
 }
-function fxBolt(a, b, life = .22, col = [.55, .8, 1.6], width = .09) {
-  FX.bolts.push({ a: a.slice(), b: b.slice(), life, max: life, col, width, seed: Math.floor(rnd() * 1000), re: 0, pts: null });
+function fxBolt(a, b, life = .22, col = COMBAT_ARC, width = .09) {
+  const bolt = boltPool.pop();
+  if (!bolt) return;
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], distance = Math.hypot(dx, dy, dz);
+  const count = clamp(Math.ceil(distance / .55), 3, 24), span = Math.min(.43, distance * .12);
+  const p = bolt.points, seed = visualRng() * TAU;
+  // A single coarse bend survives the whole strike. Its short leaders can flicker independently.
+  for (let i = 0; i <= count; i++) {
+    const u = i / count, jitter = Math.sin(u * PI) * span, j = i * 3;
+    p[j] = a[0] + dx * u + jitter * (Math.sin(u * TAU + seed) + visualRng() - .5);
+    p[j + 1] = a[1] + dy * u + jitter * (Math.cos(u * TAU * 1.4 + seed) + visualRng() - .5);
+    p[j + 2] = a[2] + dz * u + jitter * (Math.sin(u * TAU * .7 - seed) + visualRng() - .5);
+  }
+  bolt.segments = count; bolt.col = col; bolt.width = width; bolt.life = bolt.max = life;
+  bolt.fork = distance > 1.3 ? Math.floor(count * (.32 + .3 * visualRng())) : 0;
+  bolt.scale = span; bolt.seed = seed;
+  FX.bolts.push(bolt);
 }
 function addFlame(o) {
   const f = Object.assign({ size: 1, r: 1, g: 1, b: 1, embers: 1, glow: 1, on: 1, seed: rnd() * 10, acc: rnd(), layers: 1, alive: true, smoke: 0 }, o);
@@ -334,6 +454,7 @@ function removeFlame(f) { if (!f) return; f.alive = false; const i = FX.flames.i
 function updateFX(dt, t) {
   const A = FX.add, AL = FX.alpha, SG = FX.segs, groundAt = FX.groundAt;
   A.begin(); AL.begin(); SG.begin();
+  drawMuzzleJets(dt);
   const rx = Math.cos(CAM.yaw), rz = -Math.sin(CAM.yaw), se = Math.sin(CAM.elev), ce = Math.cos(CAM.elev), ux = -se * Math.sin(CAM.yaw), uy = ce, uz = -se * Math.cos(CAM.yaw);
   for (const f of FX.flames) {
     const on = f.on; if (on <= .01) continue;
@@ -379,20 +500,32 @@ function updateFX(dt, t) {
   }
   const Bo = FX.bolts;
   for (let i = Bo.length - 1; i >= 0; i--) {
-    const b = Bo[i]; b.life -= dt; if (b.life <= 0) { swapRemove(Bo, i); continue; }
-    b.re -= dt;
-    if (!b.pts || b.re <= 0) {
-      b.re = .045; const n = Math.max(3, Math.round(Math.hypot(b.b[0] - b.a[0], b.b[1] - b.a[1], b.b[2] - b.a[2]) / .45)), pts = [];
-      for (let k = 0; k <= n; k++) { const u = k / n, j = Math.sin(u * PI) * .34; pts.push([lerp(b.a[0], b.b[0], u) + rr(-j, j), lerp(b.a[1], b.b[1], u) + rr(-j, j), lerp(b.a[2], b.b[2], u) + rr(-j, j)]); }
-      b.pts = pts; b.fork = rnd() < .7 ? Math.floor(rr(1, n - 1)) : -1; b.fd = [rr(-1, 1), rr(-.2, .8), rr(-1, 1)];
+    const b = Bo[i]; b.life -= dt;
+    if (b.life <= 0) { boltPool.push(b); swapRemove(Bo, i); continue; }
+    const k = b.life / b.max, c = b.col, w = b.width * (.48 + .52 * k), p = b.points;
+    const flicker = .76 + .24 * Math.sin((1 - k) * 20 + b.seed);
+    // Let the discharge travel down the channel before its thin afterimage dissipates.
+    const end = Math.ceil(b.segments * Math.min(1, .22 + (1 - k) * 6.5));
+    for (let j = 0; j < end; j++) {
+      const a = j * 3, n = a + 3;
+      SG.push(p[a], p[a + 1], p[a + 2], w * 2.4, p[n], p[n + 1], p[n + 2], w * 2.2, c[0], c[1], c[2], k * .82);
+      SG.push(p[a], p[a + 1], p[a + 2], w * .65, p[n], p[n + 1], p[n + 2], w * .56, 1.9 + c[0], 2.1 + c[1], 2.7 + c[2], k * flicker);
     }
-    const k = b.life / b.max, c = b.col, w = b.width * (.5 + .5 * k);
-    for (let j = 0; j < b.pts.length - 1; j++) { const p = b.pts[j], q = b.pts[j + 1]; SG.push(p[0], p[1], p[2], w, q[0], q[1], q[2], w, c[0] * 4, c[1] * 4, c[2] * 4, k); SG.push(p[0], p[1], p[2], w * 3.5, q[0], q[1], q[2], w * 3.5, c[0], c[1], c[2], k * .35); }
-    if (b.fork > 0) { const p = b.pts[b.fork]; SG.push(p[0], p[1], p[2], w * .7, p[0] + b.fd[0] * .7, p[1] + b.fd[1] * .7, p[2] + b.fd[2] * .7, w * .2, c[0] * 3, c[1] * 3, c[2] * 3, k); }
+    if (b.fork > 0 && end > b.fork) {
+      const j = b.fork * 3, n = j + 3, ex = b.scale * Math.cos(b.seed) * 1.7, ez = b.scale * Math.sin(b.seed) * 1.7;
+      const mx = p[n] + ex, my = p[n + 1] + b.scale * .64, mz = p[n + 2] + ez;
+      SG.push(p[j], p[j + 1], p[j + 2], w * .60, mx, my, mz, w * .33, c[0], c[1], c[2], k);
+      SG.push(mx, my, mz, w * .33, mx + ex * .7, my - b.scale * .47, mz + ez * .7, w * .04, c[0], c[1], c[2], k);
+    }
   }
   FX.decals.update(dt);
   FX.shake = Math.max(0, FX.shake - dt * 2.6);
   const sh = FX.shake * FX.shake * FX.shakeK; FX.shakeX = n1(t * 31, 7) * sh * .22; FX.shakeY = n1(t * 37, 9) * sh * .22;
 }
 function endFX() { FX.add.end(); FX.alpha.end(); FX.segs.end(); }
-function clearFX() { FX.parts.length = 0; FX.smokes.length = 0; FX.timed.length = 0; FX.bolts.length = 0; FX.decals.clear(); }
+function clearFX() {
+  FX.parts.length = 0; FX.smokes.length = 0; FX.timed.length = 0;
+  while (FX.bolts.length) boltPool.push(FX.bolts.pop());
+  for (const jet of muzzleJets) jet.life = 0;
+  FX.decals.clear();
+}

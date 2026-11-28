@@ -39,11 +39,15 @@
 
 瀏覽器會記住語言和畫質設定。遊戲使用 WebGL 2，沒有後端，也可下載後直接開啟根目錄的 `index.html`。
 
+## 看一場首領戰
+
+[從灰燼山道第二階段開始觀戰](https://weilee10334.github.io/cinderwatch-hd/#seed=4&ff=71)。這個連結會直接進入食人魔登場後的戰局。AI 會拉近鏡頭，滾輪可放大，按 **P** 可以停格。看青銅砲口的後座動作，再沿砲彈的弧線找到落點。五行連攜各有輪廓，土系留下裂紋，水系則擴散出兩層漣漪。
+
 ## 建置與測試
 
 ```powershell
 python tools/build.py
-node --test tests/match-timeline.test.cjs tests/element-gameplay.test.cjs
+node --test
 ```
 
 修改 `src/` 後，建置程式會將 Three.js、程式與授權條款組合成 `index.html`。推送 `main` 分支後由 GitHub Pages 發布。
@@ -53,6 +57,8 @@ node --test tests/match-timeline.test.cjs tests/element-gameplay.test.cjs
 [Play Cinderwatch HD](https://weilee10334.github.io/cinderwatch-hd/). Defend the beacon through three stages and defeat the final boss within three minutes. Two 15-second preparation breaks count toward the clock; defeat the mid boss before its stage deadline. Select one reward during each break. The match clock pauses while the game is paused, the element guide is open, or its tab is hidden.
 
 Click a built tower to change its rune for free. Chain Wood → Fire → Earth → Metal → Water → Wood on the same enemy to trigger reactions. Enemy colors indicate their elements; countering an element adds 15% damage. Press **H** for the in-game guide, **L** to switch Traditional Chinese/English, **Q** for HD/SD, and **C** to return command to the AI.
+
+[Jump to the Ogre encounter](https://weilee10334.github.io/cinderwatch-hd/#seed=4&ff=71). The AI camera moves closer during combat. Zoom with the wheel and press **P** to freeze a shot in flight. Follow the cannon's recoil and arcing shell to its impact. Earth reactions fracture the ground and Water sends out a double ripple.
 
 ## 來源與授權 / Credits and license
 

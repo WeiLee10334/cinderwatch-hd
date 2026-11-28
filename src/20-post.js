@@ -168,17 +168,32 @@ void main(){
 
   M.up = fsMat(`
 precision highp float; varying vec2 vUv;
-uniform sampler2D tColor; uniform vec2 uTex; uniform vec2 uOut; uniform vec2 uSub; uniform float uGrain; uniform float uSeed;
+uniform sampler2D tColor; uniform vec2 uTex; uniform vec2 uOut; uniform vec2 uSub; uniform float uGrain; uniform float uSeed; uniform bool uSmooth;
 ${GLSL_BAYER}
+vec3 smoothEdges(vec2 uv, vec2 stepUV){
+  vec3 center = texture2D(tColor, uv).rgb;
+  float nw = luminance(texture2D(tColor, uv + stepUV * vec2(-1.0,  1.0)).rgb);
+  float ne = luminance(texture2D(tColor, uv + stepUV * vec2( 1.0,  1.0)).rgb);
+  float sw = luminance(texture2D(tColor, uv + stepUV * vec2(-1.0, -1.0)).rgb);
+  float se = luminance(texture2D(tColor, uv + stepUV * vec2( 1.0, -1.0)).rgb);
+  float hi = max(max(nw, ne), max(sw, se)), lo = min(min(nw, ne), min(sw, se));
+  if (hi - lo < max(0.06, hi * 0.14)) return center;
+  vec2 along = vec2((nw + ne) - (sw + se), (ne + se) - (nw + sw));
+  along *= stepUV / max(0.08, max(abs(along.x), abs(along.y)));
+  vec3 blend = (texture2D(tColor, uv + along * 0.65).rgb + texture2D(tColor, uv - along * 0.65).rgb) * 0.5;
+  return mix(center, blend, 0.65);
+}
 void main(){
   vec2 texel = vUv * uTex + uSub, scale = max(uOut / uTex, vec2(1.0));
   vec2 tf = floor(texel), f = texel - tf, region = 0.5 - 0.5 / scale, cen = f - 0.5;
   vec2 off = (cen - clamp(cen, -region, region)) * scale + 0.5;
-  vec3 c = texture2D(tColor, (tf + off) / uTex).rgb;
+  vec3 c;
+  if (uSmooth) c = smoothEdges(texel / uTex, 1.0 / uTex);
+  else c = texture2D(tColor, (tf + off) / uTex).rgb;
   float g = hash12(gl_FragCoord.xy + uSeed) - 0.5;
   c += g * uGrain * (0.35 + 0.65 * (1.0 - dot(c, vec3(0.333))));
   gl_FragColor = vec4(c, 1.0);
-}`, { tColor: { value: null }, uTex: { value: new THREE.Vector2() }, uOut: { value: new THREE.Vector2() }, uSub: { value: R.sub }, uGrain: { value: 0.035 }, uSeed: { value: 0 } });
+}`, { tColor: { value: null }, uTex: { value: new THREE.Vector2() }, uOut: { value: new THREE.Vector2() }, uSub: { value: R.sub }, uGrain: { value: 0.035 }, uSeed: { value: 0 }, uSmooth: { value: true } });
 }
 
 function resizeRenderer() {
@@ -187,6 +202,8 @@ function resizeRenderer() {
   R.dw = dw; R.dh = dh; R.dpr = dpr; R.cssW = dw / dpr; R.cssH = dh / dpr;
   { const el = document.getElementById('safe'), cs = el ? getComputedStyle(el) : null, v = k => cs ? Math.round((parseFloat(cs[k]) || 0) * dpr) : 0; R.safe = [v('paddingLeft'), v('paddingTop'), v('paddingRight'), v('paddingBottom')]; }
   R.renderer.setSize(dw, dh, false);
+  const detail = SH.uTexA.value, filter = R.hd ? THREE.LinearFilter : THREE.NearestFilter;
+  if (detail && detail.magFilter !== filter) { detail.magFilter = filter; detail.needsUpdate = true; }
   // HD renders up to 1080p (about 2.1 megapixels) before adaptive scaling.
   // Classic keeps the original pixel-art resolution and is useful on slower devices.
   const maxPix = R.hd ? R.maxPix : 690000, maxIH = R.hd ? R.maxIH : 620;
@@ -235,7 +252,9 @@ function renderFrame() {
   u = M.dof.uniforms; u.tColor.value = T.atmo.texture; u.tDepth.value = T.scene.depthTexture; u.uPx.value.copy(px);
   const zr = cam.far - cam.near;
   const dsc = R.dofScale || 1;
-  u.uDof.value.set((R.focusZ - cam.near) / zr, 3.2 * dsc / zr, 11.5 * dsc / zr, HASH.nodof || R.lite ? 0.6 : Math.max(2, Math.min(R.ih, R.iw * 1.6) * 0.0145));
+  // Leave the combat lane in focus. The distant scenery can still fall away.
+  const blur = Math.min(R.ih, R.iw * 1.6) * (R.hd ? 0.005 : 0.0145);
+  u.uDof.value.set((R.focusZ - cam.near) / zr, (R.hd ? 7.5 : 3.2) * dsc / zr, 11.5 * dsc / zr, HASH.nodof || R.lite ? 0.6 : Math.max(2, blur));
   const nd = R.dofD || 20;
   u.uNear.value.set(Math.max(4 * dsc, 0.55 * nd) / zr, Math.max(6, nd) / zr, 0.6, R.opt ? 0.25 : -1);
   fsPass(M.dof, T.dof);
@@ -248,8 +267,8 @@ function renderFrame() {
   u.tColor.value = T.bB.texture; u.uDir.value.set(1.6 / T.bB.width, 0); fsPass(M.blur, T.bB2);
   u.tColor.value = T.bB2.texture; u.uDir.value.set(0, 1.6 / T.bB.height); fsPass(M.blur, T.bB);
   u = M.comp.uniforms; u.tColor.value = T.dof.texture; u.tBloomA.value = T.bA.texture; u.tBloomB.value = T.bB.texture;
-  u.uGrade.value.x = R.exposure; u.uGrade.value.w = R.fade; u.uBloom.value.z = R.hd ? 96 : 28; u.uRes.value.set(R.iw, R.ih);
+  u.uGrade.value.x = R.exposure; u.uGrade.value.w = R.fade; u.uBloom.value.set(R.hd ? 0.23 : 0.35, R.hd ? 0.27 : 0.5, R.hd ? 240 : 28); u.uRes.value.set(R.iw, R.ih);
   fsPass(M.comp, T.final);
-  u = M.up.uniforms; u.uGrain.value = R.hd ? 0.012 : 0.035; u.tColor.value = T.final.texture; u.uTex.value.set(R.iw, R.ih); u.uOut.value.set(R.dw, R.dh); u.uSeed.value = (SH.uTime.value * 60 % 1000) * 7.13;
+  u = M.up.uniforms; u.uSmooth.value = R.hd; u.uGrain.value = R.hd ? 0.004 : 0.035; u.tColor.value = T.final.texture; u.uTex.value.set(R.iw, R.ih); u.uOut.value.set(R.dw, R.dh); u.uSeed.value = (SH.uTime.value * 60 % 1000) * 7.13;
   fsPass(M.up, null);
 }

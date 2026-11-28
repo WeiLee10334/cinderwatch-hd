@@ -357,6 +357,9 @@ roughnessFactor = clamp(vSurf.y * (1.15 - 0.3 * cwT.a), 0.045, 1.0);
 ${water ? `if (uWat.x > 0.5 && uWat.x < 1.5) roughnessFactor = mix(0.09, 0.62, wMask);
 else if (uWat.x > 1.5 && uWat.x < 2.5) roughnessFactor = mix(0.55, 0.96, wMask);
 else if (uWat.x > 2.5) roughnessFactor = mix(roughnessFactor, 0.9, wMask);` : ''}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+${water ? '' : `float cwMetal = 1.0 - step(0.5, abs(cwL - ${L_METAL}.0));
+metalnessFactor = cwMetal * mix(0.62, 0.24, roughnessFactor);`}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 ${water ? `{
   float h0 = cwRipple(vTuv, wFlow, vSurf.z) + wMask * uWat.w;
@@ -375,6 +378,7 @@ ${world ? `if (uCover.x > 0.001) {
   if (cwL > 3.5 && cwL < 4.5) cv *= uCover.w * smoothstep(0.8, 0.25, cwH0 - (n1 - 0.5) * 0.9);
   cv *= uCover.x * (1.0 - clamp(vSurf.w * 40.0, 0.0, 1.0));
   diffuseColor.rgb = mix(diffuseColor.rgb, uCoverCol * (0.9 + 0.2 * n1), cv);
+  metalnessFactor *= 1.0 - cv;
   roughnessFactor = mix(roughnessFactor, uCoverP.x, cv);
   normal = normalize(mix(normal, nonPerturbedNormal, cv * uCoverP.y));
   float ch = nn * uCoverP.z + sin(dot(vWpos.xz, vec2(5.1, 3.3)) + n1 * 7.0) * uCoverP.w;
@@ -383,8 +387,14 @@ ${world ? `if (uCover.x > 0.001) {
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += diffuseColor.rgb * vSurf.w * 6.0;
 ${water ? 'if (uWat.x > 1.5 && uWat.x < 2.5) totalEmissiveRadiance += mix(vec3(0.7, 0.07, 0.008), vec3(1.45, 0.42, 0.05), wHeat * wHeat) * (1.0 - wMask) + vec3(0.1, 0.012, 0.0) * wMask * (0.3 + wn2);' : ''}
-${inst ? 'totalEmissiveRadiance += vec3(1.0, 0.8, 0.55) * vFlash * 0.55;' : ''}`)
-      .replace('#include <opaque_fragment>', `${water ? 'outgoingLight += uSky * (0.4 + 4.0 * pow(1.0 - clamp(normal.z, 0.0, 1.0), 2.0)) * (1.5 - 0.6 * min(vSurf.z, 1.0)) * (1.0 - wMask * 0.8);' : ''}
+${inst ? `float hitRim = 1.0 - clamp(normal.z, 0.0, 1.0);
+totalEmissiveRadiance += vec3(1.0, 0.72, 0.4) * vFlash * (0.08 + 0.58 * hitRim * hitRim);` : ''}`)
+      .replace('#include <opaque_fragment>', `${water ? 'outgoingLight += uSky * (0.4 + 4.0 * pow(1.0 - clamp(normal.z, 0.0, 1.0), 2.0)) * (1.5 - 0.6 * min(vSurf.z, 1.0)) * (1.0 - wMask * 0.8);' : `if (metalnessFactor > 0.0) {
+  // Orthographic view: the incident direction is constant in view space.
+  vec3 reflected = inverseTransformDirection(reflect(vec3(0.0, 0.0, -1.0), normal), viewMatrix);
+  float skyBand = smoothstep(-0.18, 0.52, reflected.y);
+  outgoingLight += diffuseColor.rgb * (vec3(0.05) + 4.0 * uSky) * skyBand * metalnessFactor;
+}`}
 #include <opaque_fragment>`);
   };
   return mat;
@@ -702,17 +712,32 @@ void main(){
 
   M.up = fsMat(`
 precision highp float; varying vec2 vUv;
-uniform sampler2D tColor; uniform vec2 uTex; uniform vec2 uOut; uniform vec2 uSub; uniform float uGrain; uniform float uSeed;
+uniform sampler2D tColor; uniform vec2 uTex; uniform vec2 uOut; uniform vec2 uSub; uniform float uGrain; uniform float uSeed; uniform bool uSmooth;
 ${GLSL_BAYER}
+vec3 smoothEdges(vec2 uv, vec2 stepUV){
+  vec3 center = texture2D(tColor, uv).rgb;
+  float nw = luminance(texture2D(tColor, uv + stepUV * vec2(-1.0,  1.0)).rgb);
+  float ne = luminance(texture2D(tColor, uv + stepUV * vec2( 1.0,  1.0)).rgb);
+  float sw = luminance(texture2D(tColor, uv + stepUV * vec2(-1.0, -1.0)).rgb);
+  float se = luminance(texture2D(tColor, uv + stepUV * vec2( 1.0, -1.0)).rgb);
+  float hi = max(max(nw, ne), max(sw, se)), lo = min(min(nw, ne), min(sw, se));
+  if (hi - lo < max(0.06, hi * 0.14)) return center;
+  vec2 along = vec2((nw + ne) - (sw + se), (ne + se) - (nw + sw));
+  along *= stepUV / max(0.08, max(abs(along.x), abs(along.y)));
+  vec3 blend = (texture2D(tColor, uv + along * 0.65).rgb + texture2D(tColor, uv - along * 0.65).rgb) * 0.5;
+  return mix(center, blend, 0.65);
+}
 void main(){
   vec2 texel = vUv * uTex + uSub, scale = max(uOut / uTex, vec2(1.0));
   vec2 tf = floor(texel), f = texel - tf, region = 0.5 - 0.5 / scale, cen = f - 0.5;
   vec2 off = (cen - clamp(cen, -region, region)) * scale + 0.5;
-  vec3 c = texture2D(tColor, (tf + off) / uTex).rgb;
+  vec3 c;
+  if (uSmooth) c = smoothEdges(texel / uTex, 1.0 / uTex);
+  else c = texture2D(tColor, (tf + off) / uTex).rgb;
   float g = hash12(gl_FragCoord.xy + uSeed) - 0.5;
   c += g * uGrain * (0.35 + 0.65 * (1.0 - dot(c, vec3(0.333))));
   gl_FragColor = vec4(c, 1.0);
-}`, { tColor: { value: null }, uTex: { value: new THREE.Vector2() }, uOut: { value: new THREE.Vector2() }, uSub: { value: R.sub }, uGrain: { value: 0.035 }, uSeed: { value: 0 } });
+}`, { tColor: { value: null }, uTex: { value: new THREE.Vector2() }, uOut: { value: new THREE.Vector2() }, uSub: { value: R.sub }, uGrain: { value: 0.035 }, uSeed: { value: 0 }, uSmooth: { value: true } });
 }
 
 function resizeRenderer() {
@@ -721,6 +746,8 @@ function resizeRenderer() {
   R.dw = dw; R.dh = dh; R.dpr = dpr; R.cssW = dw / dpr; R.cssH = dh / dpr;
   { const el = document.getElementById('safe'), cs = el ? getComputedStyle(el) : null, v = k => cs ? Math.round((parseFloat(cs[k]) || 0) * dpr) : 0; R.safe = [v('paddingLeft'), v('paddingTop'), v('paddingRight'), v('paddingBottom')]; }
   R.renderer.setSize(dw, dh, false);
+  const detail = SH.uTexA.value, filter = R.hd ? THREE.LinearFilter : THREE.NearestFilter;
+  if (detail && detail.magFilter !== filter) { detail.magFilter = filter; detail.needsUpdate = true; }
   // HD renders up to 1080p (about 2.1 megapixels) before adaptive scaling.
   // Classic keeps the original pixel-art resolution and is useful on slower devices.
   const maxPix = R.hd ? R.maxPix : 690000, maxIH = R.hd ? R.maxIH : 620;
@@ -769,7 +796,9 @@ function renderFrame() {
   u = M.dof.uniforms; u.tColor.value = T.atmo.texture; u.tDepth.value = T.scene.depthTexture; u.uPx.value.copy(px);
   const zr = cam.far - cam.near;
   const dsc = R.dofScale || 1;
-  u.uDof.value.set((R.focusZ - cam.near) / zr, 3.2 * dsc / zr, 11.5 * dsc / zr, HASH.nodof || R.lite ? 0.6 : Math.max(2, Math.min(R.ih, R.iw * 1.6) * 0.0145));
+  // Leave the combat lane in focus. The distant scenery can still fall away.
+  const blur = Math.min(R.ih, R.iw * 1.6) * (R.hd ? 0.005 : 0.0145);
+  u.uDof.value.set((R.focusZ - cam.near) / zr, (R.hd ? 7.5 : 3.2) * dsc / zr, 11.5 * dsc / zr, HASH.nodof || R.lite ? 0.6 : Math.max(2, blur));
   const nd = R.dofD || 20;
   u.uNear.value.set(Math.max(4 * dsc, 0.55 * nd) / zr, Math.max(6, nd) / zr, 0.6, R.opt ? 0.25 : -1);
   fsPass(M.dof, T.dof);
@@ -782,9 +811,9 @@ function renderFrame() {
   u.tColor.value = T.bB.texture; u.uDir.value.set(1.6 / T.bB.width, 0); fsPass(M.blur, T.bB2);
   u.tColor.value = T.bB2.texture; u.uDir.value.set(0, 1.6 / T.bB.height); fsPass(M.blur, T.bB);
   u = M.comp.uniforms; u.tColor.value = T.dof.texture; u.tBloomA.value = T.bA.texture; u.tBloomB.value = T.bB.texture;
-  u.uGrade.value.x = R.exposure; u.uGrade.value.w = R.fade; u.uBloom.value.z = R.hd ? 96 : 28; u.uRes.value.set(R.iw, R.ih);
+  u.uGrade.value.x = R.exposure; u.uGrade.value.w = R.fade; u.uBloom.value.set(R.hd ? 0.23 : 0.35, R.hd ? 0.27 : 0.5, R.hd ? 240 : 28); u.uRes.value.set(R.iw, R.ih);
   fsPass(M.comp, T.final);
-  u = M.up.uniforms; u.uGrain.value = R.hd ? 0.012 : 0.035; u.tColor.value = T.final.texture; u.uTex.value.set(R.iw, R.ih); u.uOut.value.set(R.dw, R.dh); u.uSeed.value = (SH.uTime.value * 60 % 1000) * 7.13;
+  u = M.up.uniforms; u.uSmooth.value = R.hd; u.uGrain.value = R.hd ? 0.004 : 0.035; u.tColor.value = T.final.texture; u.uTex.value.set(R.iw, R.ih); u.uOut.value.set(R.dw, R.dh); u.uSeed.value = (SH.uTime.value * 60 % 1000) * 7.13;
   fsPass(M.up, null);
 }
 
@@ -2206,13 +2235,13 @@ uniform vec3 uLightPos[${12}]; uniform vec3 uLightCol[${12}]; uniform vec3 uAmb;
 #endif
 void main(){
   vUv = position.xy; vCol = iCol; vMisc = iMisc;
-  vec2 q = position.xy; q.y += iSize.w;
-  float c = cos(iSize.z), s = sin(iSize.z); q = vec2(q.x * c - q.y * s, q.x * s + q.y * c) * iSize.xy * 0.5;
+  vec2 q = position.xy; q.y += iSize.w; q *= iSize.xy * 0.5;
+  float c = cos(iSize.z), s = sin(iSize.z); q = vec2(q.x * c - q.y * s, q.x * s + q.y * c);
   #ifdef LIT
   vec3 L = uAmb; for (int i = 0; i < 12; i++) { vec3 d = uLightPos[i] - iPos; L += uLightCol[i] / (dot(d, d) + 3.0); }
   vCol.rgb *= L;
   #endif
-  if (iMisc.w > 0.5) { gl_Position = projectionMatrix * viewMatrix * vec4(iPos + vec3(q.x, 0.0, q.y), 1.0); }
+  if (iMisc.w > 0.5) { gl_Position = projectionMatrix * viewMatrix * vec4(iPos + vec3(q.x, 0.0, -q.y), 1.0); }
   else { vec4 mv = viewMatrix * vec4(iPos, 1.0); mv.xy += q; gl_Position = projectionMatrix * mv; }
 }`;
 const SPR_NOISE = `
@@ -2240,21 +2269,63 @@ void main(){
   }
   else if (type == 2) { a = pow(max(0.0, 1.0 - r), 2.4); }
   else if (type == 3) {
-    float n = noise(p * 2.4 + seed * 13.0 + vec2(0.0, -age * 1.6)) * 0.6 + noise(p * 5.2 - seed * 7.0) * 0.4;
-    float d = (1.0 - r) + (n - 0.5) * 0.95 - age * 0.95;
-    a = smoothstep(0.02, 0.1, d);
-    vec3 hot = mix(vec3(0.9, 0.2, 0.03), vec3(1.0, 0.62, 0.16), smoothstep(0.16, 0.24, d));
-    hot = mix(hot, vec3(1.1, 0.95, 0.7), smoothstep(0.42, 0.52, d));
-    col *= hot * (1.0 - age * 0.55);
+    vec2 plume = p * vec2(1.1, 0.96) + vec2(0.0, -age * 0.30);
+    float n = noise(plume * 3.0 + seed * 13.0 - vec2(0.0, age * 2.0));
+    n = n * 0.64 + noise(plume * 8.0 + n * 2.4 + seed) * 0.36;
+    float heat = (1.0 - length(plume)) + (n - 0.5) * 0.92 - age * 0.78;
+    a = smoothstep(0.06, 0.32, heat) * (1.0 - smoothstep(0.75, 1.0, r));
+    vec3 hot = mix(vec3(0.87, 0.10, 0.013), vec3(1.06, 0.44, 0.06), smoothstep(0.16, 0.54, heat));
+    col *= mix(hot, vec3(1.1, 0.88, 0.61), smoothstep(0.42, 0.8, heat));
   }
   else if (type == 4) { float R0 = 0.25 + 0.75 * sqrt(age); a = smoothstep(0.14, 0.0, abs(r - R0)) * (1.0 - age) * (1.0 - age); }
   else if (type == 5) { float th = atan(p.y, p.x); a = pow(max(0.0, 1.0 - r), 1.6) * (0.25 + 0.75 * pow(abs(cos(th * 2.5 + seed)), 6.0)) * (1.0 - age); a += pow(max(0.0, 1.0 - r * 2.2), 2.0); }
   else if (type == 6) { a = smoothstep(1.0, 0.0, abs(p.y)) * smoothstep(1.0, 0.3, abs(p.x)); }
   else if (type == 7) {
-    float th = atan(p.y, p.x), front = mix(-1.5, 1.5, smoothstep(0.0, 0.55, age));
-    float band = smoothstep(0.5, 0.74, r) * smoothstep(1.0, 0.9, r);
-    float trail = smoothstep(front - 1.5, front, th) * step(th, front) * step(-1.6, th);
-    a = band * trail * (1.0 - smoothstep(0.45, 1.0, age));
+    float th = atan(p.y, p.x), front = mix(-1.7, 1.55, smoothstep(0.0, 0.59, age));
+    float behind = front - th, tap = clamp(behind / 1.85, 0.0, 1.0);
+    float band = 0.86 - tap * 0.19 + 0.026 * sin(3.0 * th);
+    float edge = 1.0 - smoothstep(0.012, 0.052 + 0.064 * (1.0 - tap), abs(r - band));
+    float veil = (1.0 - smoothstep(0.0, 0.16, abs(r - band + 0.09))) * 0.32;
+    a = (edge + veil) * (1.0 - tap * tap) * smoothstep(-0.09, 0.06, behind) * smoothstep(-1.8, -1.35, th) * (1.0 - smoothstep(0.46, 1.0, age));
+  }
+  else if (type >= 8 && type <= 12) {
+    // Each elemental reaction has its own expanding silhouette.
+    float theta = atan(p.y, p.x), reach = 0.27 + 0.67 * sqrt(age);
+    float u = r / max(reach, 0.001), angle = theta + seed;
+    float envelope = smoothstep(0.05, 0.26, u) * (1.0 - smoothstep(0.79, 1.0, u));
+    if (type == 8) { // Wood: four curling shoots, with paired leaves.
+      float branch = angle * 4.0 + u * 3.2;
+      float stem = exp(-8.0 * abs(sin(branch * 0.5)) * (0.6 + u));
+      float leaf = pow(max(0.0, cos(branch + sin(u * 11.0) * 0.92)), 8.0);
+      a = envelope * (stem + leaf * pow(abs(sin(u * 9.5)), 4.0));
+    } else if (type == 9) { // Fire: asymmetric rising tongues with a white ignition point.
+      float wave = sin(angle * 5.0 - u * 2.9) * 0.08 + sin(angle * 3.0 + age * 4.5) * 0.07;
+      float flame = 0.65 + wave + 0.17 * noise(p * 6.0 + seed - vec2(0.0, age * 3.0));
+      a = (1.0 - smoothstep(0.045, 0.18, abs(u - flame))) * (0.40 + 0.60 * noise(p * 7.0 + seed));
+      a += 0.70 * exp(-8.0 * u);
+    } else if (type == 10) { // Earth: radiating faults and one broken outer rim.
+      float bend = sin(floor(u * 4.0) * 2.1 + seed) * 0.22;
+      float fissure = 1.0 - smoothstep(0.04, 0.25, abs(sin(angle * 3.0 + bend)));
+      a = envelope * fissure + 0.52 * (1.0 - smoothstep(0.012, 0.07, abs(u - 0.85 - bend * 0.12))) * smoothstep(-0.18, 0.3, cos(angle * 7.0));
+    } else if (type == 11) { // Metal: six tapering shards detach from the point of impact.
+      float ray = abs(sin(angle * 3.0 + 0.18));
+      float width = max(0.0, 1.0 - abs(u - 0.60) * 3.05);
+      a = width * (1.0 - smoothstep(0.045, 0.28, ray / max(0.08, width)));
+    } else { // Water: two displaced wavefronts.
+      float shift = 0.032 * sin(angle * 3.0 + age * 8.0);
+      float outer = 1.0 - smoothstep(0.015, 0.080, abs(u - 0.85 - shift));
+      float inner = 1.0 - smoothstep(0.012, 0.055, abs(u - 0.49 + shift));
+      a = outer * (0.66 + 0.34 * cos(angle)) + 0.56 * inner;
+    }
+    a *= 1.0 - smoothstep(0.46, 1.0, age);
+  }
+  else if (type == 13) { // Blast: a rippling pressure front and its reflected inner ring.
+    float radius = 0.14 + 0.79 * sqrt(age);
+    float ripple = (noise(p * 6.0 + seed) - 0.5) * (0.08 + age * 0.06);
+    float ring = abs(r - radius + ripple);
+    a = (1.0 - smoothstep(0.013, 0.08, ring)) * (0.5 + 0.5 * noise(p * 4.0 - seed));
+    a += 0.4 * (1.0 - smoothstep(0.015, 0.05, abs(r - radius * 0.78 + ripple * 0.6)));
+    a *= 1.0 - smoothstep(0.35, 1.0, age);
   }
   gl_FragColor = vec4(col * a * vCol.a, 1.0);
 }`;
@@ -2265,7 +2336,6 @@ void main(){
   float seed = vMisc.y, age = vMisc.z; vec2 p = vUv; float r = length(p);
   float n = noise(p * 1.7 + seed * 9.0 + vec2(0.0, -age * 0.6)) * 0.65 + noise(p * 3.9 + seed * 5.0) * 0.35;
   float a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.9);
-  a = floor(a * 4.0 + 0.5) / 4.0;
   gl_FragColor = vec4(vCol.rgb * (0.7 + 0.5 * n), a * vCol.a);
 }`;
 
@@ -2313,7 +2383,7 @@ class SegBatch {
       vertexShader: `attribute vec4 iA; attribute vec4 iB; attribute vec4 iCol; varying vec4 vCol; varying vec2 vUv;
 void main(){ vec4 a = viewMatrix * vec4(iA.xyz, 1.0), b = viewMatrix * vec4(iB.xyz, 1.0); vec2 d = b.xy - a.xy; float l = max(length(d), 1e-4); vec2 nrm = vec2(-d.y, d.x) / l;
   vec4 p = mix(a, b, position.x); p.xy += nrm * position.y * mix(iA.w, iB.w, position.x); vCol = iCol; vUv = position.xy; gl_Position = projectionMatrix * p; }`,
-      fragmentShader: `precision highp float; varying vec4 vCol; varying vec2 vUv; void main(){ float a = 1.0 - abs(vUv.y); a = a * a * (3.0 - 2.0 * a); gl_FragColor = vec4(vCol.rgb * vCol.a * (0.35 + 0.65 * a) * step(0.0, a), 1.0); }`,
+      fragmentShader: `precision highp float; varying vec4 vCol; varying vec2 vUv; void main(){ float edge = 1.0 - smoothstep(0.10, 1.0, abs(vUv.y)); gl_FragColor = vec4(vCol.rgb * vCol.a * edge, 1.0); }`,
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     });
     this.mesh = new THREE.Mesh(g, m); this.mesh.frustumCulled = false; this.mesh.renderOrder = 5; this.geo = g;
@@ -2376,6 +2446,69 @@ const FX = {
   add: null, alpha: null, segs: null, decals: null,
   parts: [], smokes: [], flames: [], timed: [], bolts: [], shake: 0, shakeK: 1, shakeX: 0, shakeY: 0, groundAt: () => 0,
 };
+const COMBAT_AMBER = [3.4, 1.12, .22], COMBAT_ARC = [.52, 1.1, 2.8], COMBAT_STEEL = [2.5, 2.75, 3.0];
+const muzzleJets = Array.from({ length: 16 }, () => ({ life: 0 }));
+const boltPool = Array.from({ length: 96 }, () => ({ points: new Float32Array(25 * 3) }));
+const visualRng = makeRng(0xBC712);
+let muzzleCursor = 0;
+function combatInk(tower, fallback) {
+  const rune = tower && ELEMENTS[tower.element];
+  return rune ? rune.rgb : fallback;
+}
+function fxMuzzle(x, y, z, dx, dz, tower) {
+  const jet = muzzleJets[muzzleCursor];
+  muzzleCursor = (muzzleCursor + 1) % muzzleJets.length;
+  jet.x = x; jet.y = y; jet.z = z; jet.dx = dx; jet.dz = dz; jet.ink = combatInk(tower, COMBAT_AMBER);
+  jet.life = .19;
+}
+function drawMuzzleJets(dt) {
+  for (const jet of muzzleJets) {
+    if (jet.life <= 0) continue;
+    const age = 1 - jet.life / .19, power = (1 - age) ** 2, ink = jet.ink;
+    jet.life -= dt;
+    // Three gas tongues expand along the inclined barrel, a white core with colored edges.
+    for (let i = -1; i <= 1; i++) {
+      const side = i * (.10 + .24 * age), reach = (.48 + 1.15 * Math.sqrt(age)) * (i ? .67 : 1);
+      const nx = jet.x + jet.dx * reach + jet.dz * side, nz = jet.z + jet.dz * reach - jet.dx * side;
+      const ny = jet.y + reach * .42 + (i ? .04 : 0);
+      FX.segs.push(jet.x, jet.y, jet.z, .17, nx, ny, nz, .012, 3.4 + ink[0] * .48, 1.42 + ink[1] * .35, .4 + ink[2] * .35, power);
+      if (i === 0) FX.segs.push(jet.x, jet.y, jet.z, .072, nx, ny, nz, .002, 5.0, 3.5, 2.2, power);
+    }
+  }
+}
+// Sample the actual ballistic curve. The number of segments stays fixed at every frame rate.
+function drawShotTrail(shot, shell) {
+  const ink = combatInk(shot.tower, COMBAT_AMBER), age = Math.min(shot.t / shot.T, 1);
+  const tail = Math.min(age, (shell ? .30 : .17) / shot.T), count = shell ? 6 : 4;
+  const width = shell ? .105 : .074;
+  let ax = shot.x, ay = shot.y, az = shot.z;
+  for (let i = 1; i <= count; i++) {
+    const t = i / count, u = age - tail * t, strength = 1 - (i - .5) / count;
+    const bx = lerp(shot.x0, shot.tx, u), bz = lerp(shot.z0, shot.tz, u);
+    const by = lerp(shot.y0, shot.ty, u) + shot.arc * 4 * u * (1 - u);
+    FX.segs.push(ax, ay, az, width * (1.15 - t + 1 / count), bx, by, bz, width * (1.15 - t),
+      ink[0], ink[1], ink[2], .92 * strength);
+    if (i <= 2) FX.segs.push(ax, ay, az, width * .33, bx, by, bz, width * .18, 3.4, 2.7, 1.9, strength);
+    ax = bx; ay = by; az = bz;
+  }
+  const size = shell ? .54 : .34;
+  FX.add.push(shot.x, shot.y, shot.z, size, size, 0, 0, 2.2 + ink[0], 1.6 + ink[1], 1.2 + ink[2], .96, 0, 0, 0, 0);
+}
+function drawSpireCharge(p, charge, tower) {
+  if (charge < .48) return;
+  const k = (charge - .48) / .52, c = combatInk(tower, COMBAT_ARC), radius = .51 * (1 - k) + .26;
+  // Three filaments tighten around the casting crystal before the discharge.
+  for (let i = 0; i < 3; i++) {
+    let theta = G.t * 5.1 + i * TAU / 3;
+    let ax = p.x + radius * Math.cos(theta), ay = p.y - .26, az = p.z + radius * Math.sin(theta);
+    for (let j = 1; j <= 3; j++) {
+      theta += .43;
+      const r = radius * (1 - j * .17), bx = p.x + r * Math.cos(theta), bz = p.z + r * Math.sin(theta), by = ay + .17;
+      FX.segs.push(ax, ay, az, .019 + j * .008, bx, by, bz, .029 + j * .008, .5 + c[0] * .55, .75 + c[1] * .55, 1.7 + c[2] * .55, k);
+      ax = bx; ay = by; az = bz;
+    }
+  }
+}
 function initFX() {
   FX.add = new SpriteBatch(2600, false); FX.alpha = new SpriteBatch(700, true); FX.segs = new SegBatch(600); FX.decals = new DecalBatch(40);
   R.scene.add(FX.add.mesh, FX.alpha.mesh, FX.segs.mesh, FX.decals.mesh);
@@ -2402,20 +2535,36 @@ function fxDust(x, y, z, n, size, o = {}) {
   for (let i = 0; i < n; i++) { const a = rnd() * TAU, s = rr(.3, 1) * (o.speed || 1.3); fxSmoke(x + Math.cos(a) * size * .3, y + rr(0, .15), z + Math.sin(a) * size * .3, Math.cos(a) * s, rr(.2, .7) * (o.up || 1), Math.sin(a) * s, rr(.5, 1.1) * (o.life || 1), size * rr(.5, .9), size * 1.2, c[0], c[1], c[2], o.a || .5, { drag: 2.4 }); }
 }
 function fxTimed(type, x, y, z, w, h, r, g, b, a, life, o = {}) {
+  if (FX.timed.length >= 320) return;
   FX.timed.push({ type, x, y, z, w, h, r, g, b, a, life, max: life, rot: o.rot || 0, ground: o.ground ? 1 : 0, grow: o.grow || 0, seed: rnd() * 50, anchor: o.anchor || 0 });
 }
 function fxExplosion(x, y, z, sc = 1) {
   lightFlash(x, y + 1.1, z, 0xffb060, 520 * sc * sc, .4, 20 + sc * 6);
   fxTimed(3, x, y + .45 * sc, z, 2.6 * sc, 2.6 * sc, 5.0, 4.2, 3.2, 1, .42, { grow: 1.3 });
   fxTimed(5, x, y + .4 * sc, z, 4.2 * sc, 4.2 * sc, 3.5, 2.4, 1.2, 1, .12);
-  fxTimed(4, x, y + .08, z, 5.4 * sc, 5.4 * sc, 1.6, 1.0, .5, .55, .4, { ground: true });
+  fxTimed(13, x, y + .08, z, 4.7 * sc, 4.7 * sc, 2.4, 1.3, .58, .86, .46, { ground: true });
   fxSparks(x, y + .2, z, Math.round(22 * sc), 7.5 * sc, 3.2, 1.7, .5, { size: .08 });
   for (let i = 0; i < 9 * sc; i++) { const a = rnd() * TAU, s = rr(.4, 1.6) * sc; fxSmoke(x + Math.cos(a) * .3, y + rr(.2, .7), z + Math.sin(a) * .3, Math.cos(a) * s, rr(.6, 1.7), Math.sin(a) * s, rr(1.6, 3.4), rr(.7, 1.1) * sc, 1.5 * sc, .2, .19, .19, .62, { drag: 1.5, rise: .25 }); }
   fxDust(x, y, z, 6, .9 * sc, { speed: 2.6 });
   FX.shake = Math.min(1.2, FX.shake + .32 * sc);
 }
-function fxBolt(a, b, life = .22, col = [.55, .8, 1.6], width = .09) {
-  FX.bolts.push({ a: a.slice(), b: b.slice(), life, max: life, col, width, seed: Math.floor(rnd() * 1000), re: 0, pts: null });
+function fxBolt(a, b, life = .22, col = COMBAT_ARC, width = .09) {
+  const bolt = boltPool.pop();
+  if (!bolt) return;
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], distance = Math.hypot(dx, dy, dz);
+  const count = clamp(Math.ceil(distance / .55), 3, 24), span = Math.min(.43, distance * .12);
+  const p = bolt.points, seed = visualRng() * TAU;
+  // A single coarse bend survives the whole strike. Its short leaders can flicker independently.
+  for (let i = 0; i <= count; i++) {
+    const u = i / count, jitter = Math.sin(u * PI) * span, j = i * 3;
+    p[j] = a[0] + dx * u + jitter * (Math.sin(u * TAU + seed) + visualRng() - .5);
+    p[j + 1] = a[1] + dy * u + jitter * (Math.cos(u * TAU * 1.4 + seed) + visualRng() - .5);
+    p[j + 2] = a[2] + dz * u + jitter * (Math.sin(u * TAU * .7 - seed) + visualRng() - .5);
+  }
+  bolt.segments = count; bolt.col = col; bolt.width = width; bolt.life = bolt.max = life;
+  bolt.fork = distance > 1.3 ? Math.floor(count * (.32 + .3 * visualRng())) : 0;
+  bolt.scale = span; bolt.seed = seed;
+  FX.bolts.push(bolt);
 }
 function addFlame(o) {
   const f = Object.assign({ size: 1, r: 1, g: 1, b: 1, embers: 1, glow: 1, on: 1, seed: rnd() * 10, acc: rnd(), layers: 1, alive: true, smoke: 0 }, o);
@@ -2426,6 +2575,7 @@ function removeFlame(f) { if (!f) return; f.alive = false; const i = FX.flames.i
 function updateFX(dt, t) {
   const A = FX.add, AL = FX.alpha, SG = FX.segs, groundAt = FX.groundAt;
   A.begin(); AL.begin(); SG.begin();
+  drawMuzzleJets(dt);
   const rx = Math.cos(CAM.yaw), rz = -Math.sin(CAM.yaw), se = Math.sin(CAM.elev), ce = Math.cos(CAM.elev), ux = -se * Math.sin(CAM.yaw), uy = ce, uz = -se * Math.cos(CAM.yaw);
   for (const f of FX.flames) {
     const on = f.on; if (on <= .01) continue;
@@ -2471,23 +2621,35 @@ function updateFX(dt, t) {
   }
   const Bo = FX.bolts;
   for (let i = Bo.length - 1; i >= 0; i--) {
-    const b = Bo[i]; b.life -= dt; if (b.life <= 0) { swapRemove(Bo, i); continue; }
-    b.re -= dt;
-    if (!b.pts || b.re <= 0) {
-      b.re = .045; const n = Math.max(3, Math.round(Math.hypot(b.b[0] - b.a[0], b.b[1] - b.a[1], b.b[2] - b.a[2]) / .45)), pts = [];
-      for (let k = 0; k <= n; k++) { const u = k / n, j = Math.sin(u * PI) * .34; pts.push([lerp(b.a[0], b.b[0], u) + rr(-j, j), lerp(b.a[1], b.b[1], u) + rr(-j, j), lerp(b.a[2], b.b[2], u) + rr(-j, j)]); }
-      b.pts = pts; b.fork = rnd() < .7 ? Math.floor(rr(1, n - 1)) : -1; b.fd = [rr(-1, 1), rr(-.2, .8), rr(-1, 1)];
+    const b = Bo[i]; b.life -= dt;
+    if (b.life <= 0) { boltPool.push(b); swapRemove(Bo, i); continue; }
+    const k = b.life / b.max, c = b.col, w = b.width * (.48 + .52 * k), p = b.points;
+    const flicker = .76 + .24 * Math.sin((1 - k) * 20 + b.seed);
+    // Let the discharge travel down the channel before its thin afterimage dissipates.
+    const end = Math.ceil(b.segments * Math.min(1, .22 + (1 - k) * 6.5));
+    for (let j = 0; j < end; j++) {
+      const a = j * 3, n = a + 3;
+      SG.push(p[a], p[a + 1], p[a + 2], w * 2.4, p[n], p[n + 1], p[n + 2], w * 2.2, c[0], c[1], c[2], k * .82);
+      SG.push(p[a], p[a + 1], p[a + 2], w * .65, p[n], p[n + 1], p[n + 2], w * .56, 1.9 + c[0], 2.1 + c[1], 2.7 + c[2], k * flicker);
     }
-    const k = b.life / b.max, c = b.col, w = b.width * (.5 + .5 * k);
-    for (let j = 0; j < b.pts.length - 1; j++) { const p = b.pts[j], q = b.pts[j + 1]; SG.push(p[0], p[1], p[2], w, q[0], q[1], q[2], w, c[0] * 4, c[1] * 4, c[2] * 4, k); SG.push(p[0], p[1], p[2], w * 3.5, q[0], q[1], q[2], w * 3.5, c[0], c[1], c[2], k * .35); }
-    if (b.fork > 0) { const p = b.pts[b.fork]; SG.push(p[0], p[1], p[2], w * .7, p[0] + b.fd[0] * .7, p[1] + b.fd[1] * .7, p[2] + b.fd[2] * .7, w * .2, c[0] * 3, c[1] * 3, c[2] * 3, k); }
+    if (b.fork > 0 && end > b.fork) {
+      const j = b.fork * 3, n = j + 3, ex = b.scale * Math.cos(b.seed) * 1.7, ez = b.scale * Math.sin(b.seed) * 1.7;
+      const mx = p[n] + ex, my = p[n + 1] + b.scale * .64, mz = p[n + 2] + ez;
+      SG.push(p[j], p[j + 1], p[j + 2], w * .60, mx, my, mz, w * .33, c[0], c[1], c[2], k);
+      SG.push(mx, my, mz, w * .33, mx + ex * .7, my - b.scale * .47, mz + ez * .7, w * .04, c[0], c[1], c[2], k);
+    }
   }
   FX.decals.update(dt);
   FX.shake = Math.max(0, FX.shake - dt * 2.6);
   const sh = FX.shake * FX.shake * FX.shakeK; FX.shakeX = n1(t * 31, 7) * sh * .22; FX.shakeY = n1(t * 37, 9) * sh * .22;
 }
 function endFX() { FX.add.end(); FX.alpha.end(); FX.segs.end(); }
-function clearFX() { FX.parts.length = 0; FX.smokes.length = 0; FX.timed.length = 0; FX.bolts.length = 0; FX.decals.clear(); }
+function clearFX() {
+  FX.parts.length = 0; FX.smokes.length = 0; FX.timed.length = 0;
+  while (FX.bolts.length) boltPool.push(FX.bolts.pop());
+  for (const jet of muzzleJets) jet.life = 0;
+  FX.decals.clear();
+}
 
 
 const WX = { mesh: null, u: null, fade: 1 };
@@ -2576,63 +2738,215 @@ function xf(out, parent, px, py, pz, rx, ry, rz, sx = 1, sy = 1, sz = 1) {
 }
 
 const KIT = {};
+// Sweep elliptical cross-sections down a centre line. Rings store x, y, z
+// and the two radii. Transporting the frame keeps a bent tusk or rib smooth.
+function sculptForm(S, rings, color, o = {}) {
+  const sides = o.n || 8, row = [], normal = new THREE.Vector3();
+  const along = new THREE.Vector3(), around = new THREE.Vector3(), u = new THREE.Vector3();
+  const v = new THREE.Vector3(), tangent = new THREE.Vector3();
+  const last = rings.length - 1;
+  for (let i = 0; i <= last; i++) {
+    const r = rings[i], prev = rings[Math.max(0, i - 1)], next = rings[Math.min(last, i + 1)];
+    tangent.set(next[0] - prev[0], next[1] - prev[1], next[2] - prev[2]).normalize();
+    if (!i) u.set(Math.abs(tangent.x) < .8 ? 1 : 0, Math.abs(tangent.x) < .8 ? 0 : 1, 0);
+    u.addScaledVector(tangent, -tangent.dot(u)).normalize();
+    v.crossVectors(tangent, u);
+    row[i] = [];
+    for (let j = 0; j < sides; j++) {
+      const a = j * TAU / sides;
+      row[i].push(new THREE.Vector3(r[0], r[1], r[2])
+        .addScaledVector(u, Math.cos(a) * r[3]).addScaledVector(v, Math.sin(a) * (r[4] ?? r[3])));
+    }
+  }
+  const normals = row.map((ring, i) => ring.map((point, j) => {
+    around.subVectors(ring[(j + 1) % sides], ring[(j + sides - 1) % sides]);
+    along.subVectors(row[Math.min(i + 1, last)][j], row[Math.max(i - 1, 0)][j]);
+    return normal.crossVectors(around, along).normalize().clone();
+  }));
+  function emit(i, j) {
+    const p = row[i][j], n = normals[i][j];
+    const shade = .85 + .15 * (n.y * .5 + .5);
+    S.v(p.x, p.y, p.z, n.x, n.y, n.z, color[0] * shade, color[1] * shade, color[2] * shade,
+      p.x + p.z * .4, p.y + p.z * .3, o.l ?? L_PLAIN, o.rough ?? .78, 0, o.emis || 0);
+  }
+  for (let i = 0; i < last; i++) for (let j = 0; j < sides; j++) {
+    const k = (j + 1) % sides;
+    emit(i, j); emit(i, k); emit(i + 1, j);
+    emit(i, k); emit(i + 1, k); emit(i + 1, j);
+  }
+  // Close both ends, including exposed cuffs and the ends of limb bones.
+  for (const i of [0, last]) {
+    const pts = row[i].map(p => [p.x, p.y, p.z]);
+    for (let j = 1; j < sides - 1; j++)
+      S.tri(pts[0], pts[i ? j : j + 1], pts[i ? j + 1 : j], color, o.l ?? L_PLAIN, o.rough ?? .78, o);
+  }
+}
+
+function skeletalKit(giant, cap) {
+  const bone = giant ? C(0xd6ba98) : C(0xe3d1ae), dark = C(0x998573);
+  const options = { l: L_BONE, n: 6, rough: .66 };
+  const joint = (S, r, x, y, z, c, scale) => S.sph(r, x, y, z, c, { sc: scale, l: L_BONE, w: 7, h: 4 });
+  function longBone(length, radius, hand, foot) {
+    return new PartBatch(S => {
+      sculptForm(S, [[0, .015, 0, radius], [0, -.045, .005, radius * .94],
+        [.007, -length * .52, -.008, radius * .58], [0, -length + .035, .004, radius * .67],
+        [0, -length, 0, radius * 1.08, radius * .8]], bone, options);
+      if (hand) {
+        joint(S, .045, 0, -length - .016, 0, dark, [1, 1.05, .66]);
+        for (const sg of [-1, 1]) sculptForm(S, [[sg * .02, -length - .025, 0, .012],
+          [sg * .031, -length - .074, .008, .009], [sg * .019, -length - .085, .031, .003]], bone, { ...options, n: 4 });
+      }
+      if (foot) sculptForm(S, [[0, -length, -.035, .032, .029], [0, -length, .026, .05, .03],
+        [0, -length - .008, .12, .038, .019], [0, -length - .008, .15, .012, .012]], dark, options);
+    }, cap * 2, { rad: .07, shadow: giant });
+  }
+  return {
+    pelvis: new PartBatch(S => {
+      for (const sg of [-1, 1]) sculptForm(S, [[sg * .04, -.025, .015, .034], [sg * .085, .008, 0, .058, .047],
+        [sg * .135, .07, -.01, .043, .061], [sg * .142, .105, -.045, .009]], bone, options);
+      sculptForm(S, [[0, -.035, .028, .05], [0, .045, -.015, .052], [0, .14, -.035, .032]], dark, options);
+      if (giant) clothPanel(S, { x0: -.14, x1: .14, yTop: -.01, len: .3, z: .09, col: COL.clothR, rng: makeRng(5), sway: 0, nx: 3, ny: 4 });
+    }, cap, { rad: .1 }),
+    torso: new PartBatch(S => {
+      sculptForm(S, [[0, -.04, -.025, .035], [0, .1, -.065, .045], [0, .28, -.09, .04], [0, .45, -.044, .03]], dark, options);
+      const rows = giant ? 4 : 3;
+      for (const sg of [-1, 1]) {
+        for (let i = 0; i < rows; i++) {
+          const q = i / (rows - 1), y = .14 + q * .21, w = .12 + .052 * q;
+          sculptForm(S, [[sg * .018, y, -.07, .02], [sg * w * .82, y + .022, -.069, .024, .016],
+            [sg * w, y - .016, .018, .023, .015], [sg * w * .72, y - .034, .087, .019, .012],
+            [sg * (.034 + .016 * (1 - q)), y - .013, .108, .012]], bone, { ...options, n: 5 });
+        }
+        sculptForm(S, [[0, .38, .09, .026], [sg * .105, .42, .072, .027],
+          [sg * .205, .419, .006, .038]], bone, options);
+      }
+      sculptForm(S, [[0, .135, .104, .012], [0, .28, .119, .023], [0, .395, .08, .031]], dark, options);
+    }, cap, { rad: .18 }),
+    head: new PartBatch(S => {
+      sculptForm(S, [[0, .066, .025, .072, .064], [0, .12, .011, .114, .12], [0, .2, -.006, .147, .14],
+        [0, .265, -.023, .132, .125], [0, .302, -.018, .081, .09], [0, .314, -.014, .023]], bone, { ...options, n: 10 });
+      sculptForm(S, [[0, .013, .066, .05, .05], [0, .041, .066, .085, .071], [0, .069, .06, .09, .062]], dark, options);
+      for (const sg of [-1, 1]) {
+        joint(S, .051, sg * .058, .185, .122, COL.black, [1, .78, .4]);
+        sculptForm(S, [[sg * .026, .192, .137, .016], [sg * .081, .222, .109, .024], [sg * .134, .193, .061, .013]], bone, options);
+        sculptForm(S, [[sg * .12, .15, .052, .024], [sg * .09, .105, .091, .027], [sg * .075, .084, .123, .018]], bone, options);
+        if (giant) sculptForm(S, [[sg * .1, .23, -.04, .057], [sg * .21, .28, -.1, .052],
+          [sg * .29, .34, -.096, .037], [sg * .33, .435, -.035, .017], [sg * .29, .48, .015, .002]], dark, options);
+      }
+    }, cap, { rad: .15 }),
+    uArm: longBone(.26, .04), lArm: longBone(.245, .031, true),
+    uLeg: longBone(.278, .048), lLeg: longBone(.29, .036, false, true)
+  };
+}
+
 function humanKit(style, cap) {
   const k = {}, limb = cap * 2;
   if (style === 'skel' || style === 'giant') {
-    const G = style === 'giant', bone = G ? mulC(COL.bone, .82) : COL.bone, bd = G ? mulC(COL.boneD, .8) : COL.boneD, o = () => ({ l: L_BONE, jit: .05 });
-    k.pelvis = new PartBatch(S => { S.box(.27, .1, .15, 0, 0, 0, bd, o()); S.box(.08, .13, .08, 0, .09, -.01, bone, o()); if (G) { for (const s of [-1, 1]) S.box(.1, .16, .17, s * .14, -.02, 0, bone, o()); clothPanel(S, { x0: -.13, x1: .13, yTop: -.03, len: .3, z: .09, col: mulC(COL.clothD, 1.4), rng: makeRng(5), sway: 0, nx: 3, ny: 4 }); } }, cap, { rad: .1 });
-    k.torso = new PartBatch(S => {
-      S.box(.07, .43, .07, 0, .21, -.03, bd, o());
-      const ribs = G ? [.1, .16, .22, .28, .34] : [.15, .24, .33];
-      for (const y of ribs) { S.box(.31 - (.34 - y) * .25, G ? .04 : .055, .21, 0, y, .01, bone, o()); }
-      S.box(.39, .07, .12, 0, .43, 0, bone, o()); S.box(.06, .25, .03, 0, .25, .11, bone, o());
-      if (G) { for (const s of [-1, 1]) { S.cone(.05, .16, s * .2, .52, 0, bone, { n: 4, l: L_BONE }); S.cone(.04, .12, s * .13, .5, -.04, bd, { n: 4, l: L_BONE }); } for (let v = 0; v < 4; v++) S.box(.05, .03, .06, 0, .1 + v * .09, -.08, bone, o()); }
-    }, cap, { rad: .16 });
-    k.head = new PartBatch(S => {
-      S.sph(.15, 0, .17, 0, bone, { sc: [1, .95, 1.08], l: L_BONE, w: 7, h: 5, smooth: false }); S.box(.17, .08, .14, 0, .04, .035, bd, o());
-      for (const s of [-1, 1]) S.box(.066, .062, .05, s * .058, .185, .132, COL.black, { jit: 0 });
-      S.box(.03, .04, .04, 0, .12, .152, COL.black, { jit: 0 });
-      if (G) { for (const s of [-1, 1]) { S.seg([s * .12, .24, 0], [s * .27, .36, .03], .05, .035, bd, { l: L_BONE, n: 5 }); S.seg([s * .27, .36, .03], [s * .3, .52, .1], .035, .008, bone, { l: L_BONE, n: 5 }); } for (let t = -2; t <= 2; t++) S.box(.022, .04, .02, t * .032, .005, .1, bone, { jit: 0 }); }
-    }, cap, { rad: .15 });
-    k.uArm = new PartBatch(S => { S.box(.062, .25, .062, 0, -.125, 0, bone, o()); S.box(.085, .06, .085, 0, -.26, 0, bd, o()); }, limb, { rad: .06, shadow: false });
-    k.lArm = new PartBatch(S => { S.box(.052, .25, .052, 0, -.125, 0, bone, o()); S.box(.08, .08, .08, 0, -.28, 0, bd, o()); }, limb, { rad: .06, shadow: false });
-    k.uLeg = new PartBatch(S => { S.box(.076, .27, .076, 0, -.135, 0, bone, o()); S.box(.09, .06, .09, 0, -.28, 0, bd, o()); }, limb, { rad: .07, shadow: false });
-    k.lLeg = new PartBatch(S => { S.box(.062, .28, .062, 0, -.14, 0, bone, o()); S.box(.09, .05, .19, 0, -.295, .05, bd, o()); }, limb, { rad: .07, shadow: false });
+    return skeletalKit(style === 'giant', cap);
   } else if (style === 'foot') {
-    const mail = COL.steel, cloth = mulC(COL.clothB, 1.75), lea = COL.leather;
-    k.pelvis = new PartBatch(S => { S.box(.28, .14, .19, 0, 0, 0, mulC(COL.clothD, 1.6), { l: L_CLOTH }); S.box(.3, .05, .2, 0, .06, 0, lea, {}); }, cap, { rad: .12 });
+    const mail = COL.steel, cloth = mulC(COL.clothB, 1.75), leather = COL.leather;
+    const fabric = { n: 8, l: L_CLOTH }, metal = { n: 8, l: L_METAL, rough: .44 };
+    k.pelvis = new PartBatch(S => {
+      sculptForm(S, [[0,-.095,0,.163,.104],[0,.017,.002,.148,.099],[0,.083,-.004,.123,.092]],cloth,fabric);
+      sculptForm(S, [[0,.038,0,.151,.102],[0,.074,0,.141,.1]],leather,{n:8});
+    }, cap, { rad: .12 });
     k.torso = new PartBatch(S => {
-      S.box(.34, .4, .22, 0, .21, 0, cloth, { l: L_CLOTH, jit: 0 }); S.box(.12, .34, .23, 0, .2, 0, mulC(cloth, .62), { l: L_CLOTH, jit: 0 });
-      S.box(.42, .1, .25, 0, .4, 0, mail, { l: L_METAL, rough: .5 }); S.box(.16, .08, .16, 0, .45, 0, COL.skin, {});
+      sculptForm(S, [[0,-.037,0,.118,.084],[0,.096,0,.135,.095],[0,.267,.007,.18,.119],
+        [0,.386,0,.199,.115],[0,.438,-.005,.115,.084]],cloth,fabric);
+      sculptForm(S, [[0,.267,.011,.179,.115],[0,.33,.014,.198,.127],[0,.405,-.005,.202,.121],
+        [0,.445,-.008,.094,.085]],mail,metal);
+      clothPanel(S,{ x0:-.095,x1:.095,yTop:.251,len:.31,z:.118,col:cloth,col2:COL.gold,rng:makeRng(26),sway:0,nx:3,ny:5 });
     }, cap, { rad: .17 });
     k.head = new PartBatch(S => {
-      S.box(.19, .2, .19, 0, .12, .0, COL.skin, { jit: .04 }); S.box(.2, .08, .1, 0, .06, -.06, mulC(COL.leather, .7), {});
-      S.add(gDome(8, 3), { s: [.155, .13, .155], p: [0, .19, 0], c: mail, l: L_METAL, rough: .42 }); S.cyl(.21, .03, 0, .19, 0, mulC(mail, .85), { n: 8, l: L_METAL, rough: .42 });
-      for (const s of [-1, 1]) S.box(.03, .03, .02, s * .05, .14, .098, COL.black, { jit: 0 });
+      sculptForm(S, [[0,.015,.029,.064,.063],[0,.072,.027,.098,.087],[0,.155,.014,.109,.101],
+        [0,.191,0,.098,.095]],COL.skin,{n:8});
+      S.add(gDome(10,4),{s:[.143,.149,.147],p:[0,.162,0],c:mail,l:L_METAL,rough:.39,smooth:true});
+      sculptForm(S, [[0,.151,0,.183,.164],[0,.178,-.003,.14,.142]],COL.ironL,metal);
+      sculptForm(S, [[0,.06,.097,.009],[0,.122,.122,.017],[0,.17,.144,.017]],mail,metal);
     }, cap, { rad: .14 });
-    k.uArm = new PartBatch(S => { S.box(.1, .26, .1, 0, -.13, 0, mail, { l: L_METAL, rough: .5 }); S.box(.13, .09, .13, 0, -.03, 0, mulC(mail, 1.1), { l: L_METAL, rough: .45 }); }, limb, { rad: .07, shadow: false });
-    k.lArm = new PartBatch(S => { S.box(.085, .24, .085, 0, -.12, 0, lea, {}); S.box(.09, .08, .09, 0, -.27, 0, COL.skin, {}); }, limb, { rad: .07, shadow: false });
-    k.uLeg = new PartBatch(S => { S.box(.115, .28, .115, 0, -.14, 0, mulC(COL.clothD, 1.5), { l: L_CLOTH }); }, limb, { rad: .08, shadow: false });
-    k.lLeg = new PartBatch(S => { S.box(.1, .28, .1, 0, -.14, 0, mulC(lea, .7), {}); S.box(.11, .06, .2, 0, -.29, .045, mulC(lea, .6), {}); }, limb, { rad: .08, shadow: false });
+    k.uArm = new PartBatch(S => {
+      sculptForm(S,[[0,.028,0,.062],[0,-.045,0,.075],[0,-.14,0,.056],[0,-.25,-.005,.047]],cloth,fabric);
+      sculptForm(S,[[0,-.084,0,.076],[0,-.04,0,.084],[0,.011,0,.079],[0,.034,0,.044]],mail,metal);
+    }, limb, { rad:.07,shadow:false });
+    k.lArm = new PartBatch(S => {
+      sculptForm(S,[[0,.01,0,.045],[0,-.061,.006,.059],[0,-.198,.006,.039],[0,-.231,0,.035]],leather,{n:7});
+      S.sph(.048,0,-.258,.011,COL.skin,{sc:[1,1.22,.9],w:7,h:4});
+    }, limb, { rad:.07,shadow:false });
+    k.uLeg = new PartBatch(S => { sculptForm(S,[[0,.024,0,.062],[0,-.074,.005,.072],
+      [0,-.176,-.003,.062],[0,-.273,.003,.051]],COL.clothD,fabric); }, limb, { rad:.08,shadow:false });
+    k.lLeg = new PartBatch(S => { sculptForm(S,[[0,.014,0,.055],[0,-.049,-.005,.064],[0,-.143,-.019,.057],
+      [0,-.239,-.006,.039],[0,-.278,.027,.053,.07],[0,-.29,.055,.055,.106]],leather,{n:8}); }, limb, { rad:.08,shadow:false });
   } else {
-    const sk = COL.ogre, sdk = COL.ogreD, o = () => ({ jit: .06, d: 1 });
-    k.pelvis = new PartBatch(S => { S.ico(.2, 0, 0, 0, sdk, { sc: [1.15, .6, .95], d: 1 }); clothPanel(S, { x0: -.15, x1: .15, yTop: .02, len: .3, z: .17, col: COL.leather, rng: makeRng(3), sway: 0, nx: 3, ny: 4 }); clothPanel(S, { x0: -.14, x1: .14, yTop: .02, len: .24, z: -.17, col: mulC(COL.leather, .7), rng: makeRng(4), sway: 0, nx: 3, ny: 3 }); S.box(.44, .05, .36, 0, .03, 0, mulC(COL.leather, .6), {}); }, cap, { rad: .2 });
+    const hide = COL.ogre, shadow = COL.ogreD, horn = C(0xdebb89);
+    const skin = { n: 9, rough: .77 }, iron = { n: 8, l: L_METAL, rough: .42 };
+    k.pelvis = new PartBatch(S => {
+      sculptForm(S, [[0, -.12, -.01, .12, .105], [0, -.02, .01, .207, .138], [0, .082, .008, .184, .15]], shadow, skin);
+      sculptForm(S, [[0, .004, .005, .213, .148], [0, .063, .005, .205, .149]], COL.leather, { n: 10, l: L_CLOTH });
+      clothPanel(S, { x0: -.145, x1: .145, yTop: .026, len: .29, z: .156, col: COL.leather, rng: makeRng(3), sway: 0, nx: 4, ny: 4 });
+    }, cap, { rad: .2 });
     k.torso = new PartBatch(S => {
-      S.ico(.27, 0, .17, .04, sk, { sc: [1.1, .9, 1.05], d: 1 }); S.ico(.25, 0, .37, -.01, sk, { sc: [1.2, .75, .85], d: 1 });
-      for (const s of [-1, 1]) S.ico(.11, s * .27, .45, 0, sdk, { d: 1 });
-      S.sph(.1, -.27, .5, 0, COL.iron, { l: L_METAL, w: 6, h: 4, smooth: false }); for (let a = 0; a < 3; a++) S.cone(.03, .1, -.27 + Math.cos(a * 2.1) * .08, .6, Math.sin(a * 2.1) * .08, COL.ironL, { n: 4, l: L_METAL });
-      S.box(.07, .5, .03, .08, .25, .29, mulC(COL.leather, .7), { r: [0, 0, .5] });
-    }, cap, { rad: .28 });
+      sculptForm(S, [[0, -.075, .015, .16, .12], [0, .07, .025, .207, .16], [0, .22, .024, .257, .205],
+        [0, .37, -.006, .32, .212], [0, .464, -.055, .255, .174], [0, .53, -.04, .115, .115]], hide, { ...skin, n: 12 });
+      for (const sg of [-1, 1]) {
+        sculptForm(S, [[sg * .033, .335, .186, .041], [sg * .15, .323, .173, .074, .042],
+          [sg * .282, .41, .054, .085, .062]], hide, skin);
+      }
+      sculptForm(S, [[-.30, .43, -.012, .128, .134], [-.30, .494, -.01, .155, .156],
+        [-.285, .546, -.03, .114, .134], [-.267, .57, -.025, .046, .071]], COL.ironL, iron);
+      for (const z of [-.08, .06]) sculptForm(S, [[-.304, .522, z, .044], [-.347, .598, z - .02, .028],
+        [-.385, .635, z - .054, .002]], horn, { n: 6, l: L_BONE });
+      sculptForm(S, [[-.23, .455, .105, .046, .024], [-.123, .371, .205, .047, .018],
+        [.04, .233, .222, .047, .015], [.16, .07, .132, .042, .018]], COL.leather, { n: 6 });
+    }, cap, { rad: .3 });
     k.head = new PartBatch(S => {
-      S.ico(.13, 0, .1, .02, sk, { sc: [1.05, .95, 1.0], d: 1 }); S.box(.19, .07, .13, 0, .03, .08, sdk, { jit: 0 }); S.box(.22, .04, .08, 0, .15, .09, sdk, { jit: 0 });
-      for (const s of [-1, 1]) { S.cone(.022, .09, s * .07, .08, .15, COL.bone, { n: 4, l: L_BONE }); S.box(.045, .03, .03, s * .055, .125, .125, COL.black, { jit: 0 }); S.box(.04, .09, .03, s * .15, .12, 0, sdk, { r: [0, 0, s * -.4] }); }
-    }, cap, { rad: .13 });
-    k.uArm = new PartBatch(S => { S.ico(.1, 0, -.12, 0, sk, { sc: [1, 1.5, 1], d: 1 }); }, limb, { rad: .1, shadow: false });
-    k.lArm = new PartBatch(S => { S.ico(.09, 0, -.12, 0, sk, { sc: [1, 1.5, 1], d: 1 }); S.ico(.085, 0, -.27, 0, sdk, { d: 1 }); S.box(.2, .06, .2, 0, -.18, 0, COL.leather, {}); }, limb, { rad: .1, shadow: false });
-    k.uLeg = new PartBatch(S => { S.ico(.11, 0, -.1, 0, sk, { sc: [1, 1.35, 1.05], d: 1 }); }, limb, { rad: .1, shadow: false });
-    k.lLeg = new PartBatch(S => { S.ico(.095, 0, -.1, 0, sk, { sc: [1, 1.3, 1], d: 1 }); S.box(.17, .07, .26, 0, -.21, .05, sdk, {}); }, limb, { rad: .1, shadow: false });
+      sculptForm(S, [[0, .012, .044, .089, .076], [0, .057, .051, .128, .102], [0, .114, .023, .143, .132],
+        [0, .172, -.009, .136, .116], [0, .219, -.02, .09, .084], [0, .238, -.015, .032]], hide, skin);
+      sculptForm(S, [[0, -.018, .083, .08, .059], [0, .024, .103, .139, .086], [0, .058, .098, .123, .083]], shadow, skin);
+      for (const sg of [-1, 1]) {
+        sculptForm(S, [[sg * .092, .024, .151, .034], [sg * .119, .071, .187, .028],
+          [sg * .124, .122, .197, .018], [sg * .105, .163, .184, .003]], horn, { n: 7, l: L_BONE });
+        sculptForm(S, [[sg * .017, .142, .137, .026], [sg * .07, .154, .121, .03],
+          [sg * .127, .15, .062, .019]], shadow, skin);
+        sculptForm(S, [[sg * .11, .114, -.01, .042], [sg * .167, .12, -.03, .032],
+          [sg * .206, .164, -.063, .003]], hide, { n: 6 });
+      }
+    }, cap, { rad: .16 });
+    k.uArm = new PartBatch(S => {
+      sculptForm(S, [[0, .044, 0, .055], [0, -.024, 0, .114, .121], [0, -.118, .012, .098, .119],
+        [0, -.204, -.012, .077, .081], [0, -.251, -.02, .071]], hide, skin);
+    }, limb, { rad: .11, shadow: false });
+    k.lArm = new PartBatch(S => {
+      sculptForm(S, [[0, .025, -.01, .067], [0, -.067, .013, .102, .095], [0, -.177, .013, .068, .062],
+        [0, -.223, .005, .057], [0, -.273, .02, .084, .07], [0, -.304, .032, .058, .053]], shadow, skin);
+      sculptForm(S, [[0, -.143, .011, .082, .079], [0, -.195, .007, .071, .072]], COL.leather, { n: 8 });
+    }, limb, { rad: .11, shadow: false });
+    k.uLeg = new PartBatch(S => {
+      sculptForm(S, [[0, .03, 0, .088], [0, -.06, .01, .117, .118], [0, -.154, .011, .088],
+        [0, -.21, .014, .082, .074]], hide, skin);
+    }, limb, { rad: .1, shadow: false });
+    k.lLeg = new PartBatch(S => {
+      sculptForm(S, [[0, .026, .017, .079], [0, -.058, -.017, .094, .102], [0, -.147, -.005, .061],
+        [0, -.199, .034, .085, .11], [0, -.216, .062, .082, .137]], shadow, skin);
+    }, limb, { rad: .1, shadow: false });
   }
   return k;
+}
+
+// A raised wrist and bowed membrane define the wing in both silhouette and
+// top light. Both faces are needed when the far wing is mirrored by the rig.
+function creatureWing(S, span, bone, membrane) {
+  const pt = (x, y, z) => [x * span, y * span, z * span];
+  const wrist = pt(.44, .14, .29), root = pt(0, .025, .10);
+  const edge = [pt(1, .015, .075), pt(.83, -.045, -.055), pt(.76, -.065, -.28),
+    pt(.59, -.016, -.19), pt(.47, -.05, -.43), pt(.3, -.012, -.25), pt(.15, -.045, -.41), pt(0, 0, -.24), root];
+  for (let j = 0; j < edge.length - 1; j++) {
+    const a = edge[j], b = edge[j + 1];
+    S.tri(wrist, a, b, membrane, L_PLAIN, .66);
+    S.tri(wrist, b, a, membrane, L_PLAIN, .66);
+  }
+  const radii = (p, r) => [...p, r * span];
+  sculptForm(S, [radii(root, .053), radii(pt(.22, .08, .245), .041), radii(wrist, .032), radii(edge[0], .006)], bone, { n: 5 });
+  for (const j of [2, 4, 6]) sculptForm(S, [radii(wrist, .019), radii(edge[j], .003)], bone, { n: 4 });
 }
 
 function initKits() {
@@ -2647,11 +2961,42 @@ function initKits() {
   E.blade = new PartBatch(S => { S.box(.04, .13, .04, 0, 0, 0, COL.leather, {}); S.box(.2, .035, .055, 0, .075, 0, COL.brass, { l: L_METAL, rough: .4 }); S.box(.06, .52, .02, 0, .35, 0, mulC(COL.steel, 1.15), { l: L_METAL, rough: .3 }); S.cone(.032, .09, 0, .655, 0, mulC(COL.steel, 1.15), { n: 4, l: L_METAL, rough: .3 }); }, 40, { rad: .05, shadow: false });
   E.torch = new PartBatch(S => { S.box(.04, .42, .04, 0, .1, 0, COL.woodD, { l: L_WOOD }); S.cyl(.06, .1, 0, .34, 0, mulC(COL.black, 3), { n: 6 }); S.cyl(.05, .03, 0, .4, 0, COL.ember, { n: 6, emis: .5, jit: 0 }); }, 80, { rad: .05, shadow: false });
   E.shieldR = new PartBatch(S => { S.cyl(.27, .05, 0, 0, 0, COL.woodD, { n: 8, r: [HPI, 0, 0], l: L_WOOD }); S.add(gTorus(8, .13, 4), { s: .25, p: [0, 0, .01], c: iron, l: L_METAL }); S.sph(.075, 0, 0, .04, COL.ironL, { l: L_METAL, w: 6, h: 4, smooth: false }); for (let a = 0; a < 4; a++) S.box(.03, .42, .012, 0, 0, .03, iron, { l: L_METAL, r: [0, 0, a * PI / 4] }); }, 60, { rad: .2, shadow: false });
-  E.shieldH = new PartBatch(S => { const sc = mulC(COL.clothB, 1.6); S.box(.36, .3, .045, 0, .08, 0, sc, { l: L_WOOD, jit: 0 }); S.box(.26, .12, .045, 0, -.12, 0, sc, { l: L_WOOD, jit: 0 }); S.box(.14, .1, .045, 0, -.22, 0, sc, { l: L_WOOD, jit: 0 }); S.box(.07, .5, .05, 0, -.02, .004, mulC(COL.gold, .8), { l: L_METAL, rough: .45, jit: 0 }); S.box(.36, .06, .05, 0, .1, .004, mulC(COL.gold, .8), { l: L_METAL, rough: .45, jit: 0 }); }, 40, { rad: .2, shadow: false });
+  E.shieldH = new PartBatch(S => {
+    const face = mulC(COL.clothB, 1.7), trim = COL.brass;
+    const rim = [[0,-.27,.024],[.12,-.127,.012],[.185,.101,0],[.139,.195,.003],[0,.221,.021],
+      [-.139,.195,.003],[-.185,.101,0],[-.12,-.127,.012]];
+    const centre = [0,.044,.094];
+    for (let i = 0; i < rim.length; i++) {
+      const a = rim[i], b = rim[(i + 1) % rim.length];
+      S.tri(centre,a,b,face,L_WOOD,.7);
+      S.tri([0,.044,-.016],b,a,COL.woodD,L_WOOD,.86);
+      S.seg(a,b,.013,.013,trim,{n:5,l:L_METAL,rough:.42});
+    }
+    sculptForm(S,[[0,-.194,.038,.007],[0,.041,.095,.016],[0,.186,.039,.008]],trim,{n:5,l:L_METAL,rough:.39});
+  }, 40, { rad:.2,shadow:false });
   E.helm = new PartBatch(S => { S.add(gDome(8, 3), { s: [.18, .175, .195], p: [0, .16, 0], c: iron, l: L_METAL, rough: .5 }); S.box(.035, .13, .03, 0, .15, .185, COL.ironL, { l: L_METAL }); for (const s of [-1, 1]) S.box(.03, .14, .13, s * .165, .1, .03, iron, { l: L_METAL }); S.cone(.03, .16, 0, .4, 0, COL.ironL, { n: 4, l: L_METAL }); }, 60, { rad: .16, shadow: false });
-  E.plate = new PartBatch(S => { S.box(.35, .31, .25, 0, .27, 0, iron, { l: L_METAL, rough: .5 }); S.box(.2, .2, .26, 0, .29, .005, COL.ironL, { l: L_METAL, rough: .45 }); for (const s of [-1, 1]) S.sph(.1, s * .21, .44, 0, COL.ironL, { l: L_METAL, w: 6, h: 4, smooth: false, sc: [1, .8, 1.1] }); }, 60, { rad: .2, shadow: false });
+  E.plate = new PartBatch(S => {
+    const steel = { l: L_METAL, rough: .38, n: 10 };
+    sculptForm(S, [[0, .08, .008, .123, .104], [0, .145, .006, .16, .123], [0, .29, .02, .198, .146],
+      [0, .395, 0, .202, .124], [0, .427, -.012, .117, .095]], iron, steel);
+    for (const sg of [-1, 1]) sculptForm(S, [[sg * .212, .386, -.002, .09, .106],
+      [sg * .217, .431, -.01, .104, .123], [sg * .198, .486, -.025, .06, .08]], COL.ironL, steel);
+    sculptForm(S, [[0, .13, .132, .01], [0, .294, .165, .024], [0, .397, .117, .014]], COL.ironL, steel);
+  }, 60, { rad: .2, shadow: false });
   E.bow = new PartBatch(S => { let p = [0, -.36, 0]; for (let i = 1; i <= 6; i++) { const t = i / 6 * 2 - 1, q = [0, t * .36, (1 - t * t) * .12]; S.seg(p, q, .016, .016, COL.woodL, { n: 4, l: L_WOOD }); p = q; } S.seg([0, -.36, 0], [0, .36, 0], .005, .005, COL.bone, { n: 3, jit: 0 }); }, 40, { rad: .1, shadow: false });
-  E.club = new PartBatch(S => { S.seg([0, -.12, 0], [0, .62, 0], .045, .11, COL.wood, { l: L_WOOD, n: 6 }); S.cyl(.12, .1, 0, .6, 0, iron, { n: 6, l: L_METAL }); for (let a = 0; a < 6; a++) S.cone(.03, .12, Math.cos(a * 1.05) * .13, .45 + (a % 2) * .14, Math.sin(a * 1.05) * .13, COL.ironL, { n: 4, l: L_METAL, r: [Math.sin(a * 1.05) * 1.57, 0, -Math.cos(a * 1.05) * 1.57] }); }, 10, { rad: .1 });
+  E.club = new PartBatch(S => {
+    const wood = { n: 9, l: L_WOOD, rough: .81 };
+    sculptForm(S, [[.005, -.126, -.014, .044], [0, -.08, -.006, .046], [0, .026, .002, .041],
+      [-.025, .201, .014, .054], [-.012, .323, .016, .068], [.012, .389, .007, .103, .097],
+      [.04, .458, -.004, .153, .133], [.052, .542, -.012, .183, .155],
+      [.048, .627, -.028, .153, .14], [.024, .679, -.042, .082, .085]], C(0xa5764e), wood);
+    // A cut branch growing out of one side breaks the symmetry of the head.
+    sculptForm(S, [[.104, .521, .02, .101], [.164, .563, .049, .094],
+      [.217, .597, .072, .077], [.225, .604, .075, .064]], COL.woodL, wood);
+    sculptForm(S, [[.005, .398, .008, .12, .11], [.019, .412, .007, .138, .123],
+      [.035, .463, -.002, .165, .143], [.037, .475, -.003, .164, .142]], COL.ironL, { n: 10, l: L_METAL, rough: .45 });
+    sculptForm(S, [[0, -.063, -.005, .05], [-.003, .048, .004, .05], [-.01, .092, .008, .049]], COL.leather, { n: 8 });
+  }, 10, { rad: .13 });
   E.greatsword = new PartBatch(S => {
     const steel = mulC(mixC(COL.steel, C(0x7a4a2a), .22), 1.15), dark = mulC(iron, .85), fl = mulC(steel, .6);
     S.box(.05, .24, .05, 0, -.02, 0, COL.leather, {}); S.ico(.055, 0, -.17, 0, COL.bone, { l: L_BONE, d: 1 });
@@ -2660,14 +3005,22 @@ function initKits() {
     for (const z of [.013, -.013]) { const a = [-.06, .965, z], b = [.06, .965, z], c = [0, 1.14, 0]; if (z > 0) S.tri(a, b, c, steel, L_METAL, .45); else S.tri(a, c, b, steel, L_METAL, .45); }
     for (const [y, sg] of [[.42, 1], [.7, -1], [.86, 1]]) S.box(.03, .05, .034, sg * .058, y, 0, COL.black, { jit: 0 });
   }, 2, { rad: .1 });
-  const fur = COL.rat, furD = COL.ratD;
+  const fur = COL.rat, furD = COL.ratD, pink = C(0xb28476);
   KIT.rat = {
     body: new PartBatch(S => {
-      S.ico(.2, 0, .02, 0, fur, { sc: [.75, .7, 1.45], d: 1 }); S.ico(.12, 0, .0, .3, furD, { sc: [.8, .75, 1.3], d: 1 }); S.cone(.045, .13, 0, -.03, .47, C(0x8a6a62), { n: 5, r: [HPI, 0, 0] });
-      for (const s of [-1, 1]) { S.box(.07, .08, .02, s * .075, .11, .24, C(0x7a5a55), { r: [0, s * .4, 0] }); S.box(.025, .025, .02, s * .05, .03, .4, COL.black, { jit: 0 }); }
+      sculptForm(S, [[0, .018, -.28, .047], [0, .042, -.205, .158, .134], [0, .053, -.08, .159, .146],
+        [0, .023, .093, .114, .119], [0, .01, .207, .105, .103], [0, .007, .301, .085, .082],
+        [0, -.017, .395, .046, .047], [0, -.027, .458, .018]], fur, { n: 10 });
+      S.sph(.025, 0, -.023, .46, pink, { sc: [1.15, .75, .7], w: 6, h: 4 });
+      for (const sg of [-1, 1]) {
+        S.sph(.064, sg * .083, .091, .218, furD, { sc: [.8, 1.12, .42], r: [-.18, sg * .6, 0], w: 8, h: 4 });
+        S.sph(.044, sg * .084, .098, .238, pink, { sc: [.8, 1.05, .35], r: [-.18, sg * .6, 0], w: 7, h: 4 });
+      }
     }, 90, { rad: .15 }),
-    leg: new PartBatch(S => { S.box(.05, .14, .05, 0, -.07, 0, furD, {}); S.box(.05, .03, .1, 0, -.14, .03, C(0x8a6a62), {}); }, 360, { rad: .05, shadow: false }),
-    tail: new PartBatch(S => { S.seg([0, 0, 0], [0, 0, -.24], .028, .014, C(0x8a6a62), { n: 4 }); }, 180, { rad: .04, shadow: false }),
+    leg: new PartBatch(S => { sculptForm(S, [[0, .016, 0, .034], [0, -.049, -.008, .042], [0, -.113, -.016, .018],
+      [0, -.14, .017, .025], [0, -.144, .092, .012]], furD, { n: 6 }); }, 360, { rad: .05, shadow: false }),
+    tail: new PartBatch(S => { sculptForm(S, [[0, 0, 0, .03], [0, -.014, -.084, .024],
+      [.007, -.014, -.163, .018], [0, 0, -.24, .013]], pink, { n: 6 }); }, 180, { rad: .04, shadow: false }),
   };
   KIT.slime = { body: new PartBatch(S => {
     S.add(gDome(10, 5), { s: [.5, .46, .5], p: [0, 0, 0], c: COL.slime, smooth: true, rough: .32, jit: 0, emis: .006, c2: [COL.slimeD[0], COL.slimeD[1], COL.slimeD[2], v => smooth(.3, .0, v.y)] });
@@ -2676,12 +3029,13 @@ function initKits() {
     for (const s of [-1, 1]) S.box(.07, .09, .03, s * .13, .2, .42, COL.black, { jit: 0, r: [-.35, 0, 0] });
   }, 80, { rad: .3 }) };
   KIT.bat = {
-    body: new PartBatch(S => { S.ico(.11, 0, 0, 0, COL.bat, { sc: [.9, .9, 1.4], d: 1 }); for (const s of [-1, 1]) { S.cone(.03, .1, s * .05, .1, .1, COL.bat, { n: 4 }); S.box(.02, .02, .02, s * .04, .03, .15, COL.black, { jit: 0 }); } }, 50, { rad: .1 }),
-    wing: new PartBatch(S => {
-      const c = mulC(COL.bat, 1.25), c2 = mulC(COL.bat, .8), pts = [[0, 0, .1], [.2, .03, .14], [.46, .02, .06], [.4, 0, -.06], [.27, 0, -.02], [.2, 0, -.14], [.1, 0, -.06], [0, 0, -.12]];
-      for (let i = 1; i < pts.length - 1; i++) { S.tri(pts[0], pts[i + 1], pts[i], i & 1 ? c : c2, L_PLAIN, .9); S.tri(pts[0], pts[i], pts[i + 1], i & 1 ? c : c2, L_PLAIN, .9); }
-      S.seg([0, 0, .1], [.46, .02, .06], .014, .008, c2, { n: 3 });
-    }, 100, { rad: .1 }),
+    body: new PartBatch(S => {
+      sculptForm(S, [[0, -.043, -.14, .02], [0, -.003, -.074, .078, .072], [0, .021, .02, .092, .08],
+        [0, .026, .1, .072, .063], [0, .012, .158, .04]], COL.bat, { n: 8 });
+      for (const sg of [-1, 1]) sculptForm(S, [[sg * .038, .055, .078, .033], [sg * .057, .103, .061, .038, .025],
+        [sg * .076, .17, .04, .004]], mulC(COL.bat, 1.3), { n: 6 });
+    }, 50, { rad: .1 }),
+    wing: new PartBatch(S => creatureWing(S, .56, COL.bat, C(0xa36c74)), 100, { rad: .13, shadow: false }),
   };
   KIT.arrow = new PartBatch(S => { S.box(.022, .022, .5, 0, 0, 0, COL.woodL, { jit: 0 }); S.cone(.035, .09, 0, 0, .29, COL.ember, { n: 4, r: [HPI, 0, 0], emis: .9, jit: 0 }); for (const r of [0, HPI]) S.box(.07, .006, .1, 0, 0, -.2, COL.bone, { r: [0, 0, r], jit: 0 }); }, 120, { shadow: false });
   KIT.shell = new PartBatch(S => { S.sph(.12, 0, 0, 0, mulC(COL.iron, .8), { l: L_METAL, w: 7, h: 5, smooth: false, rough: .5 }); S.box(.04, .04, .04, 0, .12, 0, COL.ember, { emis: 1, jit: 0 }); }, 24, {});
@@ -2721,11 +3075,15 @@ function rigHuman(kit, sp, e) {
     else if (t < .52) { const u = easeIn((t - .38) / .14); shR = lerp(-3.35, -.85, u); elR = lerp(-.95, -.12, u); bladeA = lerp(-2.95, 1.75, u); twist = lerp(-.42, .42, u); lean = lerp(-.12, .26, u); lunge = .14 * u; dip = .05 * u; }
     else { const u = easeOut((t - .52) / .48); shR = lerp(-.85, shR, u); elR = lerp(-.12, elR, u); bladeA = lerp(1.75, bladeA, u); twist = lerp(.42, twist, u); lean = lerp(.26, lean, u); lunge = .14 * (1 - u); dip = .05 * (1 - u); }
   }
-  const bob = -sp.uLeg * (1 - Math.cos(sw)) - dip + (e.heavy ? Math.abs(Math.sin(ph)) * .035 * mv : Math.abs(Math.sin(ph)) * .02 * mv);
+  // Drop onto the supporting foot, then counter-roll the shoulders. Heavies
+  // carry their centre of mass farther across each planted leg.
+  const transfer = Math.sin(ph - .35) * mv, weight = e.heavy ? .075 : .032;
+  const bob = -sp.uLeg * (1 - Math.cos(sw)) - dip - Math.pow(Math.abs(cw), 5) * weight * .45 * mv;
+  const breath = Math.sin(SH.uTime.value * (e.heavy ? 2.0 : 2.6) + (e.lseed || 0)) * .012;
   const M0 = xf(_M[0], null, e.x, e.y, e.z, 0, e.yaw, 0, s, s, s);
-  const M1 = xf(_M[1], M0, 0, sp.hip + sp.uLeg * 0 + bob, lunge - fz * .06, lean * .4 - fz * .18, twist * .5, (e.shamble ? Math.sin(ph) * .05 * mv : 0));
+  const M1 = xf(_M[1], M0, transfer * weight * .47, sp.hip + bob, lunge - fz * .06, lean * .4 - fz * .18, -twist * .32, -transfer * weight);
   kit.pelvis.put(M1, fl, tint);
-  const M2 = xf(_M[2], M1, 0, sp.pelvisH, 0, lean * .6 - fz * .4, twist, 0);
+  const M2 = xf(_M[2], M1, 0, sp.pelvisH, 0, lean * .6 - fz * .4 + breath, twist, transfer * weight * 1.45);
   kit.torso.put(M2, fl, tint);
   const M3 = xf(_M[3], M2, 0, sp.torsoH, 0, -lean * .6 - fz * .35 + (e.shamble ? Math.sin(ph * 2) * .05 : 0), -twist * .8, e.shamble ? Math.sin(ph) * .1 * mv : 0);
   kit.head.put(M3, fl, tint);
@@ -2743,6 +3101,10 @@ function rigHuman(kit, sp, e) {
   if (e.plate) I.plate.put(M2, fl, null);
   if (e.hood) I.hood.put(M3, fl, null); if (e.robe) I.robe.put(M2, fl, null); if (e.drum) I.drum.put(M2, fl, null); if (e.standard) I.standard.put(M2, 0, null);
   if (e.keg) I.keg.put(M2, fl, null); if (e.wraps) { I.wraps.put(M2, fl, null); I.wrapHead.put(M3, fl, null); } if (e.crown) I.crown.put(M3, fl, null);
+  if (e.type === 'ogre') I.warMantle.put(M2, fl);
+  if (e.type === 'jotun') I.glacierMantle.put(M2, fl);
+  if (e.type === 'colossus') I.caldera.put(M2, fl);
+  if (e.type === 'king') I.funeralCollar.put(M2, fl);
   const kL = Math.max(0, cw) * 1.0 * mv, kR = Math.max(0, -cw) * 1.0 * mv;
   const M10 = xf(_M[10], M1, sp.hipX, 0, 0, -sw - kL * .25, 0, 0), M11 = xf(_M[11], M10, 0, -sp.uLeg, 0, kL, 0, 0);
   const M12 = xf(_M[12], M1, -sp.hipX, 0, 0, sw - kR * .25, 0, 0), M13 = xf(_M[13], M12, 0, -sp.uLeg, 0, kR, 0, 0);
@@ -2773,11 +3135,11 @@ function rigSlime(e) {
   KIT.slime.body.put(M0, fl, e.tint); return M0;
 }
 function rigBat(e, K = KIT.bat, wx = .06, wy = .02) {
-  const s = e.scale || 1, fl = e.flash || 0, f = Math.sin(e.ph), tint = e.tint || null;
-  const M0 = xf(_M[0], null, e.x, e.y + Math.sin(e.ph * .5) * .08, e.z, -.25 + (e.flinch || 0) * .8, e.yaw, Math.sin(e.ph * .25) * .15, s, s, s);
+  const s = e.scale || 1, fl = e.flash || 0, f = Math.sin(e.ph) + .18 * Math.sin(e.ph * 2 - .65), tint = e.tint || null;
+  const M0 = xf(_M[0], null, e.x, e.y + (Math.cos(e.ph) * .043 + Math.sin(e.ph * .5) * .055) * s, e.z, -.25 + (e.flinch || 0) * .8, e.yaw, Math.sin(e.ph * .25) * .15, s, s, s);
   K.body.put(M0, fl, tint);
-  K.wing.put(xf(_M[1], M0, wx, wy, 0, 0, 0, f * .85 + .15), fl, tint);
-  K.wing.put(xf(_M[2], M0, -wx, wy, 0, 0, 0, -(f * .85 + .15), -1, 1, 1), fl, tint);
+  K.wing.put(xf(_M[1], M0, wx, wy, 0, 0, Math.max(0, f) * .24, f * .86 + .16), fl, tint);
+  K.wing.put(xf(_M[2], M0, -wx, wy, 0, 0, -Math.max(0, f) * .24, -(f * .86 + .16), -1, 1, 1), fl, tint);
   return M0;
 }
 
@@ -2820,19 +3182,92 @@ function clearDebris() { DEB.length = 0; }
 
 SPEC.golem = { hip: .5, pelvisH: .1, torsoH: .56, shX: .36, shY: .44, uArm: .26, lArm: .38, hipX: .15, uLeg: .22, lLeg: .24, stride: .42, lean: .1, stoop: .16, eyeX: .04, eyeY: .1, eyeZ: .16, top: 1.35 };
 
+// Cleavage planes of a basalt plate. Profiles run from base to crown;
+// oblique end planes and unequal bevels give each plate a chipped edge.
+function basaltSlab(S, profile, stone, tilt = 0) {
+  const footprint = [[1,.22],[.62,.9],[-.22,1],[-.87,.67],[-1,-.29],[-.47,-1],[.43,-.91],[.94,-.59]];
+  const rings = profile.map(([x,y,z,rx,rz]) => footprint.map(([u,v]) =>
+    [x + u * rx, y + tilt * u * rx + .07 * v * rz, z + v * rz]));
+  for (let i = 0; i < rings.length - 1; i++) {
+    const lo = rings[i], hi = rings[i + 1];
+    for (let j = 0; j < lo.length; j++) {
+      const k = (j + 1) % lo.length;
+      S.quad(lo[j], hi[j], hi[k], lo[k], stone, L_ROCK, .85);
+    }
+  }
+  const low = rings[0], high = rings[rings.length - 1];
+  for (let j = 1; j < low.length - 1; j++) {
+    S.tri(low[0], low[j], low[j+1], stone, L_ROCK, .85);
+    S.tri(high[0], high[j+1], high[j], stone, L_ROCK, .85);
+  }
+}
+
 function golemKit(cap) {
-  const k = {}, limb = cap * 2, c = [.34, .34, .37], cd = [.22, .22, .25], gl = [1, .9, .8], rk = () => ({ l: L_ROCK, jit: .08 });
-  k.pelvis = new PartBatch(S => { S.rock(.2, 0, 0, 0, cd, { sq: .7 }); }, cap, { rad: .2, shadow: false });
+  const k = {}, limb = cap * 2;
+  const core = C(0x45444c), basalt = C(0x75747e), lip = C(0x93909a), dark = C(0x57565e);
+  k.pelvis = new PartBatch(S => {
+    basaltSlab(S, [[0,-.094,-.019,.145,.105],[0,-.04,-.008,.2,.134],
+      [-.016,.058,.005,.2,.131],[-.024,.095,0,.149,.106]], dark, -.12);
+  }, cap, { rad:.2, shadow:false });
   k.torso = new PartBatch(S => {
-    S.rock(.3, 0, .2, 0, c, { sq: .9 }); S.rock(.27, 0, .4, -.02, c, { sq: .7 }); S.rock(.13, -.1, .56, -.12, cd, { sq: .9 });
-    for (const s of [-1, 1]) S.rock(.19, s * .33, .44, 0, cd, { sq: .8 });
-    S.box(.035, .26, .03, .06, .26, .28, gl, { emis: .1, jit: 0, r: [0, 0, .35] }); S.box(.03, .18, .03, -.07, .3, .28, gl, { emis: .1, jit: 0, r: [0, 0, -.5] }); S.box(.03, .14, .03, 0, .14, .27, gl, { emis: .1, jit: 0, r: [0, 0, 1.2] });
-  }, cap, { rad: .3 });
-  k.head = new PartBatch(S => { S.rock(.14, 0, .1, .03, c, { sq: .85 }); S.box(.22, .05, .1, 0, .17, .1, cd, rk()); S.box(.15, .035, .03, 0, .1, .155, gl, { emis: .22, jit: 0 }); }, cap, { rad: .14, shadow: false });
-  k.uArm = new PartBatch(S => { S.rock(.13, 0, -.12, 0, c, { sq: 1.25 }); }, limb, { rad: .12, shadow: false });
-  k.lArm = new PartBatch(S => { S.rock(.17, 0, -.15, 0, c, { sq: 1.15 }); S.rock(.15, 0, -.36, .02, cd, { sq: .9 }); }, limb, { rad: .15, shadow: false });
-  k.uLeg = new PartBatch(S => { S.rock(.15, 0, -.1, 0, cd, { sq: 1.1 }); }, limb, { rad: .13, shadow: false });
-  k.lLeg = new PartBatch(S => { S.rock(.15, 0, -.12, 0, c, { sq: 1.1 }); S.box(.24, .1, .32, 0, -.24, .04, cd, rk()); }, limb, { rad: .13, shadow: false });
+    // The dark body is continuous behind the overlapping, sheared chest plates.
+    basaltSlab(S, [[0,-.055,0,.155,.119],[0,.103,-.01,.201,.151],
+      [0,.29,-.034,.283,.175],[-.007,.424,-.048,.336,.184],[0,.509,-.055,.142,.124]], core);
+    for (const sd of [-1,1]) {
+      basaltSlab(S, [[sd*.098,.17,.092,.071,.061],[sd*.136,.231,.113,.129,.073],
+        [sd*.158,.364,.111,.164,.095],[sd*.164,.408,.077,.143,.087],
+        [sd*.166,.428,.06,.08,.053]], basalt, sd*.37);
+      basaltSlab(S, [[sd*.274,.33,-.034,.119,.094],[sd*.344,.389,-.034,.176,.153],
+        [sd*.349,.482,-.068,.188,.16],[sd*.297,.549,-.081,.129,.118]], sd < 0 ? lip : basalt, -sd*.33);
+      basaltSlab(S, [[sd*.108,.022,.041,.091,.079],[sd*.093,.066,.08,.128,.095],
+        [sd*.085,.131,.078,.114,.093],[sd*.091,.159,.063,.079,.067]], dark, sd*.22);
+    }
+    basaltSlab(S, [[-.028,.182,-.154,.132,.077],[-.012,.34,-.193,.169,.092],
+      [-.055,.48,-.2,.113,.076],[-.087,.542,-.19,.063,.064]], dark, -.25);
+  }, cap, { rad:.35 });
+  k.head = new PartBatch(S => {
+    basaltSlab(S, [[0,-.041,0,.09,.088],[0,.028,.041,.119,.119],
+      [-.009,.107,-.006,.129,.137],[-.007,.142,-.028,.103,.107]], core);
+    basaltSlab(S, [[.014,.132,.023,.151,.144],[-.006,.169,.032,.155,.151],
+      [-.017,.219,-.003,.136,.124],[-.048,.259,-.048,.079,.083]], basalt, -.11);
+    basaltSlab(S, [[0,-.008,.083,.061,.065],[.006,.023,.105,.094,.068],
+      [0,.06,.109,.105,.068],[0,.075,.098,.082,.049]], dark, .11);
+  }, cap, { rad:.16,shadow:false });
+  k.uArm = new PartBatch(S => {
+    basaltSlab(S, [[0,-.281,-.007,.076,.076],[-.009,-.19,0,.099,.101],
+      [.013,-.04,.004,.128,.127],[.016,.039,-.011,.098,.094]], core, -.08);
+    basaltSlab(S, [[.005,-.192,.037,.079,.077],[.01,-.163,.045,.116,.09],
+      [.014,-.031,.033,.131,.102],[.026,.004,.018,.098,.083]], basalt, .29);
+  }, limb, { rad:.12,shadow:false });
+  k.lArm = new PartBatch(S => {
+    // The long outer splint runs from the elbow to the low knuckle line.
+    basaltSlab(S, [[.004,-.345,.021,.125,.104],[.004,-.25,.017,.097,.094],
+      [-.006,-.082,-.007,.13,.123],[0,.03,-.014,.105,.097]], core, -.1);
+    basaltSlab(S, [[.015,-.259,.043,.103,.097],[.02,-.207,.051,.139,.11],
+      [.017,-.063,.043,.152,.124],[.023,-.029,.023,.112,.103]], basalt, -.32);
+    for (const [x,bottom] of [[-.061,-.426],[.033,-.449],[.106,-.402]]) {
+      basaltSlab(S, [[x,bottom,.056,.039,.054],[x,bottom+.037,.061,.052,.072],
+        [x-.004,-.294,.031,.058,.074]], dark, .13);
+    }
+    basaltSlab(S, [[-.122,-.359,.08,.037,.047],[-.119,-.313,.073,.052,.068],
+      [-.082,-.271,.042,.049,.052]], lip, .22);
+  }, limb, { rad:.16,shadow:false });
+  k.uLeg = new PartBatch(S => {
+    basaltSlab(S, [[0,-.235,0,.088,.083],[0,-.154,.003,.111,.108],
+      [.01,-.024,-.004,.126,.119],[0,.022,-.027,.087,.08]], dark, -.13);
+    basaltSlab(S, [[0,-.199,.079,.074,.047],[-.01,-.134,.078,.103,.066],
+      [.002,-.033,.066,.106,.069],[.007,-.011,.042,.072,.055]], basalt, .28);
+  }, limb, { rad:.13,shadow:false });
+  k.lLeg = new PartBatch(S => {
+    basaltSlab(S, [[0,-.236,-.015,.098,.097],[0,-.19,-.024,.078,.099],
+      [0,-.054,-.016,.108,.111],[0,.027,-.025,.094,.088]], core, .1);
+    basaltSlab(S, [[0,-.195,.044,.067,.051],[-.005,-.15,.047,.094,.071],
+      [.006,-.035,.058,.124,.091],[.016,.005,.043,.087,.069]], basalt, -.34);
+    for (const [x,z] of [[-.058,.108],[.052,.127]]) {
+      basaltSlab(S, [[x,-.251,z,.06,.104],[x,-.222,z,.072,.119],
+        [x,-.178,z-.039,.058,.087],[x,-.161,z-.066,.039,.049]], dark, -.08);
+    }
+  }, limb, { rad:.13,shadow:false });
   return k;
 }
 
@@ -2874,11 +3309,55 @@ function initBestiary() {
   }, 12, N);
   I.wrapHead = new PartBatch(S => { S.cyl(.16, .07, 0, .26, 0, wrap, { n: 8, l: L_CLOTH }); S.cyl(.158, .05, 0, .09, .01, mulC(wrap, .85), { n: 8, l: L_CLOTH }); S.box(.04, .22, .02, .1, .06, -.15, wrap, { l: L_CLOTH, r: [.3, 0, .2] }); }, 12, N);
   I.crown = new PartBatch(S => {
-    const g = mulC(COL.gold, .9);
-    S.cyl(.165, .07, 0, .3, 0, g, { n: 8, l: L_METAL, rough: .35, emis: .03 });
-    for (let a = 0; a < 6; a++) S.cone(.03, .12, Math.cos(a * 1.047) * .15, .39, Math.sin(a * 1.047) * .15, g, { n: 4, l: L_METAL, rough: .35, emis: .03 });
-    for (const s of [-1, 1]) S.box(.05, .3, .16, s * .17, .12, -.02, C(0x2a4a8a), { l: L_CLOTH });
-    S.ico(.03, 0, .31, .16, [.2, .9, .8], { d: 0, emis: .3, jit: 0 });
+    const gold = COL.gold, lapis = C(0x294462);
+    sculptForm(S, [[0, .221, -.005, .151, .143], [0, .281, -.021, .165, .144],
+      [0, .34, -.024, .153, .127], [0, .377, -.029, .085, .089]], lapis, { l: L_CLOTH, n: 12 });
+    sculptForm(S, [[0, .251, -.005, .167, .143], [0, .274, -.007, .166, .148]], gold, { l: L_METAL, rough: .3, n: 12 });
+    for (const sg of [-1, 1]) {
+      sculptForm(S, [[sg * .119, .285, -.029, .056], [sg * .175, .21, -.034, .061, .097],
+        [sg * .186, .084, .003, .056, .088], [sg * .208, -.015, .068, .044, .064]], lapis, { l: L_CLOTH, n: 8 });
+      for (const h of [.17, .063]) sculptForm(S, [[sg * .181, h, .002, .056, .089],
+        [sg * .182, h - .016, .008, .056, .09]], gold, { l: L_METAL, rough: .4, n: 8 });
+    }
+    sculptForm(S, [[0, .255, .129, .028], [0, .325, .14, .027], [0, .361, .123, .011]], gold, { l: L_METAL, rough: .31 });
+  }, 2, N);
+  I.funeralCollar = new PartBatch(S => {
+    const lapis = C(0x214863);
+    sculptForm(S, [[0, .275, .003, .206, .141], [0, .36, .003, .222, .16],
+      [0, .437, -.009, .217, .135], [0, .465, -.012, .119, .105]], COL.gold, { l: L_METAL, rough: .37, n: 12 });
+    sculptForm(S, [[0, .298, .004, .218, .154], [0, .335, .006, .227, .162]], lapis, { l: L_METAL, rough: .4, n: 12 });
+  }, 2, N);
+  I.warMantle = new PartBatch(S => {
+    const leather = C(0x713d2e), tusk = C(0xeac797);
+    sculptForm(S, [[.16, .29, -.039, .099, .123], [.206, .405, -.064, .165, .177],
+      [.18, .502, -.074, .135, .153], [.118, .528, -.089, .083]], leather, { l: L_CLOTH });
+    for (const [x, z, h] of [[.18, -.16, .82], [.294, -.08, .715], [.32, .034, .625]]) {
+      sculptForm(S, [[x, .43, z, .071], [x + .052, .54, z - .025, .058],
+        [x + .075, h - .065, z - .063, .028], [x + .047, h, z - .115, .003]], tusk, { l: L_BONE, rough: .56 });
+    }
+  }, 2, N);
+  I.glacierMantle = new PartBatch(S => {
+    const ice = C(0xabecff), blue = C(0x3faad8);
+    for (const [x, y, z, h, tilt] of [[-.21,.43,-.07,.39,-.42],[-.085,.47,-.14,.47,-.18],
+      [.06,.46,-.16,.5,.12],[.225,.42,-.08,.4,.36],[.3,.4,.047,.24,.7]]) {
+      S.add(gOct(), { s: [.074,h*.69,.089], p: [x,y+h*.35,z], r: [-.36, x*2, -tilt], c: blue, rough: .18, emis: .14 });
+      S.add(gOct(), { s: [.044,h*.51,.05], p: [x+tilt*.045,y+h*.55,z-.038], r: [-.36,x*2,-tilt], c: ice, rough: .18, emis: .19 });
+    }
+  }, 2, N);
+  I.caldera = new PartBatch(S => {
+    const basalt = C(0x493a3d), lava = C(0xff7928);
+    for (const [x, z, h] of [[-.335,-.035,.28],[-.225,-.15,.41],[-.07,-.21,.54],[.13,-.19,.44],[.292,-.085,.33]]) {
+      const side = Math.sign(x);
+      sculptForm(S, [[x,.38,z,.112,.11],[x+side*.03,.48,z-.018,.096,.094],
+        [x+side*.063,.46+h*.74,z-.07,.085,.07],[x+side*.084,.46+h,z-.1,.036,.045]],basalt,{ l: L_ROCK, n: 5 });
+      sculptForm(S, [[x+side*.065,.45+h*.80,z-.069,.047,.037],
+        [x+side*.083,.47+h,z-.094,.027,.031]],lava,{ n: 5, emis: .6 });
+    }
+    // The fissure sits inside the V cut by the chest plates.
+    sculptForm(S, [[.012,.105,.178,.009],[-.028,.169,.184,.018],[.012,.226,.189,.025],
+      [-.012,.277,.192,.013],[.055,.329,.194,.005]], lava, { n:5, emis:.78 });
+    for (const sd of [-1,1]) sculptForm(S, [[sd*.035,.209,.181,.009],[sd*.104,.201,.187,.014],
+      [sd*.178,.237,.182,.006]], lava, { n:5, emis:.62 });
   }, 2, N);
   I.khopesh = new PartBatch(S => {
     const g = mulC(COL.gold, .85); S.box(.04, .2, .04, 0, 0, 0, COL.leather, {}); S.box(.14, .03, .05, 0, .11, 0, g, { l: L_METAL });
@@ -2892,24 +3371,60 @@ function initBestiary() {
 
   KIT.spider = {
     body: new PartBatch(S => {
-      const c = [.3, .27, .27], cd = [.19, .17, .18];
-      S.ico(.2, 0, .03, -.2, c, { sc: [.95, .8, 1.25], d: 1 }); S.ico(.13, 0, 0, .08, cd, { sc: [1, .72, 1.1], d: 1 });
-      S.box(.07, .02, .13, 0, .19, -.2, [1, .25, .12], { emis: .12, jit: 0 });
-      for (const s of [-1, 1]) { S.cone(.025, .1, s * .045, -.06, .2, C(0x1a1414), { n: 4, r: [PI - .5, 0, 0] }); for (const [ex, ey, ez] of [[.035, .06, .19], [.075, .05, .16]]) S.box(.022, .022, .02, s * ex, ey, ez, COL.black, { jit: 0 }); }
+      const shell = C(0x7d686a), ridge = C(0xae6260), joint = C(0x443e45);
+      sculptForm(S, [[0,.044,-.419,.027],[0,.052,-.355,.132,.105],[0,.057,-.225,.183,.144],
+        [0,.041,-.108,.162,.125],[0,.014,-.028,.078,.071]],shell,{ n: 10, rough: .36 });
+      sculptForm(S, [[0,.025,-.065,.063],[0,.018,.031,.124,.091],[0,.004,.115,.114,.083],
+        [0,-.004,.19,.058,.06]],joint,{ n: 9, rough: .43 });
+      for (const sg of [-1,1]) {
+        sculptForm(S, [[sg*.098,.14,-.27,.014],[sg*.072,.174,-.223,.018],
+          [sg*.023,.181,-.19,.008]],ridge,{ n: 5, emis: .1 });
+        sculptForm(S, [[sg*.047,.006,.15,.035],[sg*.067,-.033,.192,.026],
+          [sg*.057,-.075,.215,.011],[sg*.042,-.09,.195,.002]],COL.boneD,{ n: 5,l:L_BONE });
+      }
     }, 70, { rad: .2 }),
-    leg: new PartBatch(S => { const c = [.2, .18, .19]; S.seg([0, 0, 0], [.2, .15, 0], .024, .02, c, { n: 4 }); S.seg([.2, .15, 0], [.4, -.17, 0], .02, .009, c, { n: 4 }); }, 560, { rad: .05, shadow: false }),
+    leg: new PartBatch(S => {
+      const chitin = C(0x66545a);
+      sculptForm(S, [[0,0,0,.033],[.087,.084,0,.028],[.211,.166,-.017,.03],
+        [.247,.129,-.019,.021],[.352,-.025,-.005,.015],[.42,-.178,.007,.008],
+        [.439,-.187,.012,.002]],chitin,{ n:5,rough:.42 });
+    }, 560, { rad: .05, shadow: false }),
+    broodCrest: new PartBatch(S => {
+      const carapace = C(0x8d4d76), rim = C(0xddac87);
+      sculptForm(S, [[0,.052,-.51,.028],[0,.112,-.407,.138,.131],[0,.126,-.292,.197,.176],
+        [0,.073,-.149,.178,.14],[0,.053,-.076,.09,.097]],carapace,{ n:12,rough:.33 });
+      for (const sg of [-1,1]) {
+        for (const [z,y,w] of [[-.35,.18,.104],[-.23,.196,.154],[-.113,.14,.125]]) {
+          sculptForm(S, [[sg*w*.62,y,z,.037],[sg*w,y+.049,z-.028,.026],
+            [sg*(w+.034),y+.09,z-.105,.004]],rim,{ n:6,l:L_BONE });
+        }
+        sculptForm(S, [[sg*.063,.067,.086,.034],[sg*.106,.113,.151,.028],
+          [sg*.117,.177,.126,.015],[sg*.108,.219,.087,.002]],rim,{ n:6,l:L_BONE });
+      }
+    }, 2, { rad:.22 })
   };
   KIT.wolf = {
     body: new PartBatch(S => {
-      const f = [.3, .3, .33], fd = [.2, .2, .23];
-      S.ico(.2, 0, .02, .16, f, { sc: [.78, .95, 1.15], d: 1 }); S.ico(.16, 0, 0, -.2, fd, { sc: [.78, .85, 1.35], d: 1 }); S.ico(.1, 0, 0, .3, [.42, .42, .45], { sc: [.7, .7, .6], d: 1 });
-      for (let k = 0; k < 4; k++) S.cone(.045, .13, 0, .2 - k * .02, .2 - k * .13, fd, { n: 4, r: [-.5, 0, 0] });
-      S.seg([0, .08, .3], [0, .2, .46], .11, .085, f, { n: 6 });
-      S.ico(.105, 0, .24, .52, f, { sc: [.9, .85, 1.1], d: 1 }); S.box(.085, .07, .17, 0, .21, .66, fd, {}); S.box(.04, .03, .03, 0, .235, .75, COL.black, { jit: 0 }); S.box(.07, .025, .14, 0, .16, .64, C(0x3a1a18), {});
-      for (const s of [-1, 1]) { S.cone(.035, .1, s * .065, .35, .48, fd, { n: 4 }); S.box(.025, .022, .02, s * .05, .27, .615, COL.black, { jit: 0 }); S.box(.012, .035, .012, s * .03, .165, .7, COL.bone, { jit: 0 }); }
+      const coat = C(0x85818a), mane = C(0x554f5b), cheek = C(0xb3a89c);
+      sculptForm(S, [[0,.018,-.398,.04],[0,.032,-.29,.134,.142],[0,.035,-.157,.134,.121],
+        [0,.046,.018,.116,.139],[0,.065,.143,.156,.188],[0,.086,.235,.134,.168],
+        [0,.166,.336,.103,.132],[0,.218,.43,.076,.105]],coat,{ n:10 });
+      sculptForm(S, [[0,.231,.387,.064],[0,.246,.458,.116,.099],[0,.225,.54,.109,.092],
+        [0,.202,.608,.063,.051],[0,.189,.697,.041,.035]],coat,{ n:9 });
+      S.sph(.035,0,.196,.697,COL.black,{sc:[1.23,.69,.75],w:7,h:4});
+      for (const sg of [-1,1]) {
+        sculptForm(S,[[sg*.073,.26,.453,.051],[sg*.083,.331,.438,.039],[sg*.091,.399,.413,.004]],mane,{n:6});
+        sculptForm(S,[[sg*.061,.18,.521,.043],[sg*.105,.163,.46,.052],[sg*.123,.11,.394,.008]],cheek,{n:6});
+        sculptForm(S,[[sg*.066,.176,.333,.064],[sg*.12,.193,.234,.078],[sg*.164,.134,.134,.012]],mane,{n:7});
+      }
     }, 28, { rad: .22 }),
-    leg: new PartBatch(S => { const fd = [.2, .2, .23]; S.seg([0, 0, 0], [0, -.2, -.03], .055, .038, fd, { n: 5 }); S.seg([0, -.2, -.03], [0, -.39, .02], .034, .026, fd, { n: 5 }); S.box(.06, .035, .09, 0, -.4, .04, [.13, .13, .15], {}); }, 112, { rad: .05, shadow: false }),
-    tail: new PartBatch(S => { S.seg([0, 0, 0], [0, -.07, -.3], .055, .02, [.2, .2, .23], { n: 5 }); }, 28, { rad: .05, shadow: false }),
+    leg: new PartBatch(S => {
+      const fur = C(0x635d62);
+      sculptForm(S, [[0,.025,0,.054],[0,-.065,.006,.06],[0,-.165,-.025,.043],
+        [0,-.265,-.054,.027],[0,-.361,.008,.023],[0,-.387,.039,.042,.032],[0,-.389,.087,.019]],fur,{n:7});
+    }, 112, { rad: .05, shadow: false }),
+    tail: new PartBatch(S => { sculptForm(S,[[0,.014,0,.041],[0,-.012,-.098,.068,.071],
+      [.009,-.056,-.212,.077,.081],[.022,-.105,-.306,.054,.056],[.024,-.163,-.367,.009]],C(0x6f636b),{n:8}); }, 28, { rad:.06,shadow:false })
   };
   KIT.wraith = {
     body: new PartBatch(S => {
@@ -2932,11 +3447,7 @@ function initBestiary() {
       }
       S.seg([0, -.05, -.15], [0, -.14, -.42], .04, .012, sd, { n: 4 }); S.cone(.04, .08, 0, -.15, -.46, sd, { n: 4, r: [-HPI, 0, 0] });
     }, 24, { rad: .2 }),
-    wing: new PartBatch(S => {
-      const c = [.26, .27, .31], c2 = [.17, .18, .21], pts = [[0, 0, .12], [.3, .06, .2], [.74, .04, .1], [.66, 0, -.1], [.46, 0, -.04], [.36, 0, -.24], [.18, 0, -.1], [0, 0, -.18]];
-      for (let i = 1; i < pts.length - 1; i++) { S.tri(pts[0], pts[i + 1], pts[i], i & 1 ? c : c2, L_PLAIN, .9); S.tri(pts[0], pts[i], pts[i + 1], i & 1 ? c : c2, L_PLAIN, .9); }
-      S.seg([0, 0, .12], [.3, .06, .2], .03, .022, c2, { n: 4 }); S.seg([.3, .06, .2], [.74, .04, .1], .022, .01, c2, { n: 4 });
-    }, 48, { rad: .15, shadow: false }),
+    wing: new PartBatch(S => creatureWing(S, .83, C(0x767786), C(0x635d73)), 48, { rad: .15, shadow: false }),
   };
   KIT.wisp = { core: new PartBatch(S => { S.ico(.07, 0, 0, 0, [.5, .5, .5], { d: 1, emis: .45, jit: 0 }); }, 60, { rad: .07, shadow: false }) };
   const tc = [.2, .29, .15], tcd = [.13, .2, .1], pale = [.46, .46, .28];
@@ -2956,15 +3467,19 @@ function rigSpider(e) {
   const K = KIT.spider, s = e.scale || 1, fl = e.flash || 0, ph = e.ph, mv = e.mv, Z = [.15, .08, 0, -.08], A = [1.0, .4, -.3, -.9];
   const M0 = xf(_M[0], null, e.x, e.y + (.19 + Math.abs(Math.sin(ph * 2)) * .015 * mv) * s, e.z, -(e.flinch || 0) * .3, e.yaw, Math.sin(ph) * .04 * mv, s, s, s);
   K.body.put(M0, fl, e.tint);
+  if (e.type === 'queen') {
+    const lift = (e.cast || 0) * .13;
+    K.broodCrest.put(xf(_M[10], M0, 0, lift * .17, -.02, lift, 0, 0), fl);
+  }
   for (let i = 0; i < 4; i++) for (const sd of [-1, 1]) {
-    const g = ((i + (sd > 0 ? 0 : 1)) & 1) ? PI : 0, a = A[i] + Math.sin(ph * 2 + g) * .32 * mv, lift = Math.max(0, Math.cos(ph * 2 + g)) * .3 * mv;
+    const g = (((i + (sd > 0 ? 0 : 1)) & 1) ? PI : 0) + i * .23, a = A[i] + Math.sin(ph * 2 + g) * .32 * mv, lift = Math.max(0, Math.cos(ph * 2 + g)) * .3 * mv;
     K.leg.put(xf(_M[1 + i * 2 + (sd > 0 ? 0 : 1)], M0, sd * .09, 0, Z[i], 0, sd > 0 ? -a : PI + a, lift), fl, e.tint);
   }
   return M0;
 }
 function rigWolf(e) {
   const K = KIT.wolf, ph = e.ph, s = e.scale || 1, fl = e.flash || 0, mv = e.mv, g = Math.sin(ph * 2);
-  const M0 = xf(_M[0], null, e.x, e.y + (.43 + Math.abs(g) * .06 * mv) * s, e.z, g * .1 * mv - (e.flinch || 0) * .4, e.yaw, 0, s, s, s);
+  const M0 = xf(_M[0], null, e.x, e.y + (.414 + Math.max(0, -g) * .093 * mv) * s, e.z, g * .135 * mv - (e.flinch || 0) * .4, e.yaw, 0, s, s, s);
   K.body.put(M0, fl, e.tint);
   for (let i = 0; i < 4; i++) { const fr = i < 2, sd = (i & 1) ? -1 : 1, a = Math.sin(ph * 2 + (fr ? 0 : 2.6) + (sd > 0 ? 0 : .5)) * .85 * mv; K.leg.put(xf(_M[4 + i], M0, sd * .1, -.04, fr ? .2 : -.26, a, 0, 0), fl, e.tint); }
   K.tail.put(xf(_M[8], M0, 0, .06, -.4, -.3 + g * .2 * mv, Math.sin(ph + 1) * .3, 0), fl, e.tint);
@@ -2994,6 +3509,290 @@ function rigToad(e) {
   return M0;
 }
 
+// Turned profiles share their source geometry. The finished buildings are still
+// baked into one world-material mesh each after their construction animation.
+const TOWER_PALETTE = {
+  limestone: C(0xb8a991), sandstone: C(0x88765f), oak: C(0x784633), paleOak: C(0xb78355),
+  brass: C(0xc69a55), copper: C(0xa96947), gunmetal: C(0x47555a), jade: C(0x536f67),
+  porcelain: C(0xb5d7d5), indigo: C(0x365983), blue: C(0x547ca5), red: C(0xc25239),
+  wine: C(0x823b37), ice: C(0x9bdffc),
+};
+
+function towerTurning(S, profile, color, layer, options = {}) {
+  const n = options.n || 16;
+  const geometry = baseGeo('tower-profile:' + n + ':' + profile.join('/'), () =>
+    new THREE.LatheGeometry(profile.map(([height, radius]) => new THREE.Vector2(radius, height)), n));
+  S.add(geometry, { c: color, l: layer, jit: .025, smooth: true, rough: layer === L_METAL ? .35 : .8, ...options });
+}
+
+function towerPolar(angle, radius, height) {
+  return [radius * Math.cos(angle), height, radius * Math.sin(angle)];
+}
+
+// Sweep a tapered, continuous spar along a spline. Transport the cross-section
+// between rows so even near-vertical sections retain a stable highlight.
+function towerSpar(S, knots, radii, color, layer, sides = 7) {
+  const curve = new THREE.CatmullRomCurve3(knots.map(p => new THREE.Vector3(...p)));
+  const rows = (knots.length - 1) * 2, rings = [];
+  let side;
+  for (let i = 0; i <= rows; i++) {
+    const t = i / rows, center = curve.getPoint(t), tangent = curve.getTangent(t);
+    if (!side) side = new THREE.Vector3(1, 0, 0);
+    if (Math.abs(side.dot(tangent)) > .97) side = new THREE.Vector3(0, 1, 0);
+    side.addScaledVector(tangent, -side.dot(tangent)).normalize();
+    const across = new THREE.Vector3().crossVectors(tangent, side);
+    const section = Math.min(knots.length - 2, Math.floor(i / 2));
+    const r = lerp(radii[section], radii[section + 1], i / 2 - section);
+    const ring = [];
+    for (let j = 0; j < sides; j++) {
+      const a = TAU * j / sides;
+      const normal = side.clone().multiplyScalar(Math.cos(a)).addScaledVector(across, Math.sin(a));
+      ring.push([center.clone().addScaledVector(normal, r), normal, j / sides, t]);
+    }
+    rings.push(ring);
+  }
+  const vertex = ([p, n, u, v]) => S.v(p.x, p.y, p.z, n.x, n.y, n.z,
+    color[0], color[1], color[2], u, v, layer, layer === L_METAL ? .32 : .82);
+  for (let i = 0; i < rows; i++) for (let j = 0; j < sides; j++) {
+    const a = rings[i][j], b = rings[i][(j + 1) % sides];
+    const c = rings[i + 1][(j + 1) % sides], d = rings[i + 1][j];
+    vertex(a); vertex(b); vertex(c); vertex(a); vertex(c); vertex(d);
+  }
+}
+
+function towerRim(S, x, y, z, radius, color, tube = .055, rotation = [HPI, 0, 0]) {
+  S.add(gTorus(24, tube, 5), { c: color, p: [x, y, z], r: rotation, s: radius, l: L_METAL, rough: .3, smooth: true, jit: 0 });
+}
+
+function towerLamp(S, x, y, z, size) {
+  const p = TOWER_PALETTE;
+  towerTurning(S, [[0, .05], [.07, .24], [.14, .22], [.27, .33], [.32, .34], [.33, .28]],
+    p.brass, L_METAL, { s: size, p: [x, y, z], n: 12 });
+  S.sph(.26 * size, x, y + .29 * size, z, COL.ember, { w: 10, h: 4, sc: [1, .4, 1], emis: .65, jit: 0 });
+}
+
+// Curved two-sided fabric is divided into gores. The heavy hem and seams follow
+// exactly the same surface as the body, including its dipped scalloped edges.
+function towerAwning(S, point, panels, colors) {
+  const p = TOWER_PALETTE, n = panels * 3;
+  const start = S.P.length;
+  for (let i = 0; i < n; i++) for (let j = 0; j < 4; j++) {
+    const u = i / n, u1 = (i + 1) / n, v = j / 4, v1 = (j + 1) / 4;
+    S.quad(point(u, v), point(u1, v), point(u1, v1), point(u, v1),
+      colors[Math.floor(i / 3) % colors.length], L_CLOTH, .9, { uvs: .6 });
+  }
+  S._double(start);
+  for (let i = 0; i < n; i++) S.seg(point(i / n, 1), point((i + 1) / n, 1), .029, .029, p.brass, { n: 5, l: L_METAL, rough: .4 });
+  for (let i = 0; i < panels; i++) for (let j = 0; j < 4; j++)
+    S.seg(point(i / panels, j / 4), point(i / panels, (j + 1) / 4), .023, .018, p.paleOak, { n: 4, l: L_CLOTH });
+}
+
+function archerBlueprint(piece, mt, lvl) {
+  const p = TOWER_PALETTE, H = [2, 2.7, 3.35][lvl], W = [.79, .89, .98][lvl];
+  const foot = .36 + lvl * .15;
+  piece('foundation', S => {
+    towerTurning(S, [[0, .82], [.09, 1.00], [.19, 1.00], [.26, .81], [foot, .70], [foot, 0]], p.sandstone, L_MASON, { n: 12 });
+    towerRim(S, 0, .22, 0, .87, p.brass, .035);
+  });
+  piece('boughs', S => {
+    for (let i = 0; i < 4; i++) {
+      const a = i * HPI + PI / 4;
+      towerSpar(S, [towerPolar(a, .84, .14), towerPolar(a, .65, foot + .22),
+        towerPolar(a - .08, .46, H * .58), towerPolar(a, .53, H * .8), towerPolar(a, W, H)],
+        [.17, .16, .135, .135, .18], p.oak, L_WOOD, 8);
+    }
+  });
+  piece('arcade', S => {
+    for (let i = 0; i < 4; i++) {
+      const a = i * HPI + PI / 4, b = a + HPI;
+      towerSpar(S, [towerPolar(a, .50, H * .56), towerPolar(a + .20, .61, H * .77),
+        towerPolar((a + b) / 2, W * .85, H - .21), towerPolar(b - .20, .61, H * .77), towerPolar(b, .50, H * .56)],
+        [.09, .10, .09, .10, .09], p.paleOak, L_WOOD);
+    }
+  });
+  piece('gallery', S => {
+    towerTurning(S, [[H - .25, .58], [H - .16, W], [H - .08, W + .21], [H + .04, W + .21], [H + .10, W + .12], [H + .10, 0]], p.oak, L_WOOD);
+    towerRim(S, 0, H + .02, 0, W + .20, p.brass, .04);
+  });
+  piece('balustrade', S => {
+    for (let i = 0; i < 8; i++) {
+      const a = i * TAU / 8, b = (i + 1) * TAU / 8, radius = W + .1;
+      S.seg(towerPolar(a, radius, H + .08), towerPolar(a, radius, H + .48), .042, .032, p.paleOak, { l: L_WOOD });
+      towerSpar(S, [towerPolar(a, radius, H + .43), towerPolar((a + b) / 2, radius, H + .36), towerPolar(b, radius, H + .43)], [.028, .03, .028], p.brass, L_METAL, 5);
+    }
+  });
+  piece('sail', S => {
+    const mast = [0, H + 1.60, -.76], panels = 5;
+    towerSpar(S, [[0, H + .07, -.6], [0, H + .85, -.76], mast], [.085, .065, .042], p.oak, L_WOOD);
+    const point = (u, v) => {
+      const x = (u * 2 - 1) * (W + .19), scallop = Math.sin(PI * panels * u) ** 2;
+      return [x * (.12 + v * .88), H + 1.52 - .56 * Math.sqrt(v) + .25 * (u * 2 - 1) ** 2 * v - .09 * scallop * v,
+        -.75 + v * (.65 - .36 * (u * 2 - 1) ** 2)];
+    };
+    towerAwning(S, point, panels, [p.red, p.wine]);
+    for (const u of [0, 1]) towerSpar(S, [[(u * 2 - 1) * W * .66, H + .08, -.45], point(u, .77), point(u, 1)],
+      [.045, .036, .02], p.paleOak, L_WOOD);
+  });
+  const bx = -W + .04, bz = -.12, bs = [.46, .53, .61][lvl];
+  piece('brazier', S => towerLamp(S, bx, H + .10, bz, bs));
+  if (lvl) piece('pennant', S => {
+    const y = H + 1.60;
+    S.seg([0, y - .2, -.76], [0, y + .38, -.76], .03, .02, p.brass, { l: L_METAL });
+    clothPanel(S, { x0: 0, x1: .62, yTop: y + .34, len: .25, z: -.76, col: p.red, col2: p.brass, rag: 0, rng: makeRng(23), nx: 4, ny: 3 });
+  });
+  mt.flame = [bx, H + .10 + .30 * bs, bz]; mt.flameSize = bs; mt.top = H + 1.7;
+  mt.archers = [[[.12, H + .1, .28]], [[-.3, H + .1, .42], [.42, H + .1, .1]],
+    [[-.35, H + .1, .5], [.5, H + .1, .3], [.10, H + .1, -.12]]][lvl];
+}
+
+function bombardBlueprint(piece, mt, lvl) {
+  const p = TOWER_PALETTE, H = [1.1, 1.5, 1.9][lvl], r = [.99, 1.06, 1.12][lvl];
+  piece('foundation', S => towerTurning(S, [[0, r], [.08, r + .21], [.18, r + .23], [.30, r], [.30, 0]], p.sandstone, L_MASON));
+  piece('casemate', S => {
+    towerTurning(S, [[.22, r], [.36, r * .97], [H * .71, r * .79], [H - .04, r * .84], [H + .03, 0]], p.jade, L_METAL);
+    for (let i = 0; i < 6; i++) {
+      const a = i * TAU / 6;
+      towerSpar(S, [towerPolar(a, r + .13, .13), towerPolar(a, r, H * .42), towerPolar(a, r * .87, H * .78), towerPolar(a, r * .92, H)],
+        [.115, .11, .075, .09], p.gunmetal, L_METAL);
+    }
+  });
+  if (lvl) piece('armour', S => {
+    towerRim(S, 0, H * .55, 0, r * .89, p.copper, .056);
+    for (let i = 0; i < 6; i++) {
+      const a = i * TAU / 6, P = towerPolar(a, r * .96, H * .55);
+      S.sph(.075, ...P, p.brass, { w: 6, h: 4, l: L_METAL, rough: .3 });
+    }
+  });
+  if (lvl) piece('drive', S => towerTurning(S, [[H - .18, r * .84], [H - .13, r * .91], [H - .09, r * .91], [H - .07, r * .84]], p.brass, L_METAL));
+  piece('turntable', S => {
+    towerTurning(S, [[H - .08, r * .81], [H - .04, r], [H + .03, r + .05], [H + .09, r + .02], [H + .15, r * .89], [H + .15, 0]], p.gunmetal, L_METAL);
+    towerRim(S, 0, H + .05, 0, r + .02, p.brass, .04);
+  });
+  piece('cradle', S => {
+    for (const sg of [-1, 1]) towerSpar(S, [[sg * r * .91, H + .1, -.43], [sg * r * .98, H + .27, -.08], [sg * r * .91, H + .22, .39]],
+      [.09, .10, .05], p.copper, L_METAL);
+  });
+  piece('ammunition', S => {
+    for (const x of [-.32, -.08, .16]) S.sph(.13, x, H + .23, -.7, p.gunmetal, { w: 8, h: 5, l: L_METAL, rough: .38 });
+    S.sph(.13, -.18, H + .43, -.7, p.gunmetal, { w: 8, h: 5, l: L_METAL, rough: .38 });
+  });
+  const x = -r * .81, z = -.36, y = H + .47;
+  piece('firecups', S => {
+    for (const sg of lvl === 2 ? [-1, 1] : [1]) {
+      S.seg([x * sg, H + .12, z], [x * sg, y, z], .065, .048, p.copper, { l: L_METAL });
+      towerLamp(S, x * sg, y, z, .65);
+    }
+  });
+  mt.flame = [x, y + .19, z]; mt.flameSize = .30 + lvl * .05;
+  mt.flame2 = lvl === 2 ? [-x, y + .19, z] : null; mt.top = H + 1.6;
+  mt.gun = [0, H + .15, .05]; mt.gunLen = [1.34, 1.48, 1.60][lvl]; mt.gunR = [.255, .29, .325][lvl];
+}
+
+function spireBlueprint(piece, mt, lvl) {
+  const p = TOWER_PALETTE, H = [2.7, 3.4, 4.1][lvl];
+  piece('dais', S => {
+    towerTurning(S, [[.0, .83], [.07, .99], [.14, 1.02], [.23, .85], [.26, .81], [.30, .79], [.32, 0]], p.limestone, L_MASON);
+    towerRim(S, 0, .18, 0, .93, p.brass, .035);
+    towerTurning(S, [[.28, .64], [.39, .54], [.51, .32], [.51, 0]], p.jade, L_METAL);
+  });
+  piece('helix', S => {
+    for (let i = 0; i < 3; i++) {
+      const a = i * TAU / 3 + .24;
+      const path = [
+        towerPolar(a, .79, .16), towerPolar(a + .18, .66, H * .24), towerPolar(a + .67, .40, H * .52),
+        towerPolar(a + 1.38, .35, H * .70), towerPolar(a + 1.82, .57, H * .88), towerPolar(a + 2.02, .67, H + .14),
+        towerPolar(a + 2.17, .48, H + .55),
+      ];
+      towerSpar(S, path, [.21, .19, .16, .13, .14, .10, .009], p.porcelain, L_MASON, 9);
+      towerSpar(S, path.map(([x, y, z]) => [x * 1.16, y, z * 1.16]), [.06, .065, .042, .038, .037, .025, .006], p.brass, L_METAL, 5);
+    }
+  });
+  if (lvl) piece('equator', S => {
+    towerRim(S, 0, H * .48, 0, .58, p.brass, .06, [1.2, .30, .25]);
+    if (lvl === 2) towerRim(S, 0, H * .58, 0, .56, p.copper, .05, [1.85, -.32, .20]);
+  });
+  piece('conductor', S => {
+    towerTurning(S, [[.45, .21], [H * .48, .11], [H * .73, .065], [H - .25, .02]], p.jade, L_METAL);
+    for (const [y, r] of [[H * .50, .17], [H * .65, .13], [H * .80, .1]])
+      S.sph(r, 0, y, 0, p.ice, { h: 5, w: 8, sc: [1, 1.5, 1], emis: .22, jit: 0, rough: .25 });
+  });
+  mt.crystal = [0, H + .26, 0]; mt.crystalS = [.29, .32, .37][lvl]; mt.shards = [0, 2, 4][lvl];
+  mt.top = H + 1.2; mt.flame = null; mt.lightAt = mt.crystal;
+}
+
+function guardBlueprint(piece, mt, lvl) {
+  const p = TOWER_PALETTE, r = [.88, 1.0, 1.10][lvl], eave = [1.35, 1.55, 1.75][lvl], peak = eave + .93 + .14 * lvl;
+  piece('platform', S => {
+    towerTurning(S, [[0, r + .22], [.08, r + .29], [.16, r + .26], [.22, r + .11], [.22, 0]], p.sandstone, L_MASON, { s: [1, 1, .88] });
+    for (const [z, h] of [[r + .01, .14], [r + .25, .07]])
+      S.cyl(.43, h, 0, h / 2, z, p.limestone, { rz: .25, n: 12, l: L_MASON });
+  });
+  piece('pavilion', S => {
+    // An open doorway faces the road; the interior remains visible behind the cloth.
+    const n = 16;
+    for (let i = 0; i < n; i++) {
+      const a = TAU * i / n, b = TAU * (i + 1) / n;
+      if (i === 3 || i === 4) continue;
+      const pos = (a, t) => { const R = r * (.92 + .09 * Math.sin(t * PI) - .14 * t);
+        return [Math.cos(a) * R, lerp(.22, eave, t), Math.sin(a) * R * .82]; };
+      const c = i % 4 === 0 ? p.blue : p.indigo;
+      for (let j = 0; j < 3; j++) S.quad(pos(a, j / 3), pos(a, (j + 1) / 3),
+        pos(b, (j + 1) / 3), pos(b, j / 3), c, L_CLOTH, .93);
+      if (i % 2 === 0) S.seg(pos(a, 0), pos(a, 1), .047, .035, p.paleOak, { l: L_WOOD });
+    }
+    for (const sign of [-1, 1]) {
+      const x = sign * r * .37, z = r * .66;
+      towerSpar(S, [[x * 1.26, .18, z + .12], [x, eave * .58, z + .14], [x * .76, eave * .87, z + .14], [0, eave + .02, z + .08]],
+        [.077, .065, .062, .05], p.brass, L_METAL);
+    }
+  });
+  piece('canopy', S => {
+    const point = (u, v) => {
+      const a = u * TAU, ridge = Math.cos(a * 8), R = (.055 + v * (r + .23)) * (1 + .035 * v * ridge);
+      return [Math.cos(a) * R, peak - (peak - eave) * Math.pow(v, .65) + .064 * ridge * v,
+        Math.sin(a) * R * .86 - .14 * (1 - v)];
+    };
+    towerAwning(S, point, 8, [p.indigo, p.blue]);
+    towerTurning(S, [[0, .13], [.05, .14], [.14, .07], [.24, .02]], p.brass, L_METAL, { p: [0, peak - .04, -.14], n: 10 });
+  });
+  piece('shields', S => {
+    for (const sign of [-1, 1]) {
+      const x = sign * r * .63, z = r * .65, y = .73 + lvl * .10;
+      S.sph(.27, x, y, z, p.brass, { sc: [.85, 1.2, .36], w: 10, h: 7, rough: .36, l: L_METAL });
+      S.sph(.238, x, y, z + .045, p.indigo, { sc: [.85, 1.17, .3], w: 10, h: 7, l: L_CLOTH });
+      S.seg([x, y - .18, z + .115], [x, y + .20, z + .115], .025, .028, p.brass, { l: L_METAL });
+    }
+    const crest = new Soup(), border = [[-.22,.34,0], [.22,.34,0], [.20,.02,.07], [0,-.22,.10], [-.20,.02,.07]];
+    const center = [0,.12,.09];
+    for (let i = 0; i < border.length; i++) {
+      const a = border[i], b = border[(i + 1) % border.length];
+      crest.tri(center, b, a, i % 2 ? p.blue : p.indigo, L_CLOTH, .8);
+      crest.seg(a, b, .025, .025, p.brass, { l: L_METAL });
+    }
+    crest.sph(.066, 0,.13,.12, p.brass, { l: L_METAL, rough: .3 });
+    S.merge(crest, { p: [0, eave * .62, -r * .82], ry: PI });
+  });
+  if (lvl === 2) piece('lances', S => {
+    for (const sign of [-1, 1]) {
+      const x = sign * r * .88;
+      S.seg([x, .2, -.12], [x * 1.15, peak + .14, -.21], .035, .03, p.paleOak, { l: L_WOOD });
+      S.cone(.09, .30, x * 1.15, peak + .25, -.21, p.brass, { n: 6, l: L_METAL });
+    }
+  });
+  const x = r + .02, z = r * .62, h = .67 + lvl * .08, bs = .70 + lvl * .09;
+  piece('torch', S => {
+    towerTurning(S, [[0, .16], [.1, .18], [.16, .08], [h - .05, .05], [h, .10]], p.oak, L_WOOD, { p: [x, 0, z], n: 10 });
+    towerLamp(S, x, h, z, bs);
+  });
+  piece('standard', S => {
+    const y = peak + .44;
+    S.seg([0, peak + .08, -.14], [0, y + .06, -.14], .03, .022, p.brass, { l: L_METAL });
+    clothPanel(S, { x0: 0, x1: .62 + lvl * .10, yTop: y, len: .28 + lvl * .04, z: -.14, col: p.blue, col2: p.brass, rng: makeRng(14), rag: 0, nx: 4, ny: 3 });
+  });
+  mt.flame = [x, h + .3 * bs, z]; mt.flameSize = .34 + lvl * .13;
+  mt.door = [0, 0, [1.3, 1.4, 1.5][lvl] / 2 + .45]; mt.top = lvl === 2 ? 3.4 : 2.2;
+}
+
 
 const G = {
   B: null, t: 0, gold: 0, lives: 20, maxLives: 20, wave: 0, slain: 0, level: 0, run: 1,
@@ -3009,125 +3808,16 @@ const TOWER_KINDS = ['archer', 'bombard', 'spire', 'guard'];
 
 function blueprint(kind, lvl) {
   const pieces = [], mounts = {};
-  const piece = (id, order, fn) => {
-    const S = new Soup(); fn(S); if (!S.verts) return; let minY = 1e9; for (let i = 1; i < S.P.length; i += 3) minY = Math.min(minY, S.P[i]);
-    for (let i = 1; i < S.P.length; i += 3) S.P[i] -= minY; pieces.push({ id, order, y: minY, soup: S });
-  };
-  const w = COL.wood, wd = COL.woodD, wl = COL.woodL, st = COL.stone, sdk = COL.stoneD, sl = COL.stoneL, iron = COL.iron, rng = soupRng;
-  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-  const brazier = (S, x, y, z, bs) => {
-    for (let k = 0; k < 3; k++) { const a = k * TAU / 3 + .5; S.seg([x + Math.cos(a) * bs * .42, y, z + Math.sin(a) * bs * .42], [x + Math.cos(a) * bs * .2, y + bs * .5, z + Math.sin(a) * bs * .2], .028, .028, iron, { l: L_METAL, n: 4 }); }
-    S.cyl(bs * .3, bs * .22, x, y + bs * .56, z, iron, { n: 8, l: L_METAL, rt: 1.5, rough: .6 });
-    S.cyl(bs * .4, .04, x, y + bs * .68, z, COL.ember, { n: 8, emis: .55, jit: 0 });
-  };
-  if (kind === 'archer') {
-    const bH = [.25, 1.0, 1.9][lvl], H = [2.0, 2.7, 3.35][lvl], W = [.75, .85, .93][lvl], bs = [.5, .62, .8][lvl];
-    piece('base', 0, S => {
-      if (lvl === 0) { S.box(1.6, .25, 1.6, 0, .125, 0, sdk, { l: L_MASON }); for (const [a, b] of corners) S.box(.3, .32, .3, a * .66, .16, b * .66, sl, { l: L_MASON }); }
-      else {
-        S.box(1.8, .3, 1.8, 0, .15, 0, sdk, { l: L_MASON });
-        S.cyl(1.02, bH - .3, 0, .3 + (bH - .3) / 2, 0, st, { n: 4, l: L_MASON, rt: .9, r: [0, PI / 4, 0] });
-        S.box(1.42, .14, 1.42, 0, bH - .04, 0, sl, { l: L_MASON });
-        S.box(.3, .5, .06, 0, .56, .71, COL.black, { jit: 0 });
-        if (lvl === 2) { for (const [a, b] of corners) for (let q = 0; q < 3; q++) S.box(.22, .2, .22, a * (.7 - q * .025), .5 + q * .5, b * (.7 - q * .025), sl, { l: L_MASON }); for (const sg of [-1, 1]) S.box(.06, .5, .12, sg * .7, 1.1, 0, COL.black, { jit: 0 }); }
-      }
-    });
-    piece('posts', 1, S => {
-      for (const [a, b] of corners) S.seg([a * .62, bH, b * .62], [a * (W - .1), H, b * (W - .1)], .085, .075, wd, { l: L_WOOD });
-      const ym = (bH + H) / 2, r = lerp(.62, W - .1, .5);
-      for (let k = 0; k < 4; k++) { const [a, b] = corners[k], [c, d] = corners[(k + 1) % 4]; S.seg([a * r, ym, b * r], [c * r, ym, d * r], .05, .05, w, { l: L_WOOD, n: 4 }); }
-    });
-    piece('brace', 2, S => {
-      for (let k = 0; k < 4; k++) { const [a, b] = corners[k], [c, d] = corners[(k + 1) % 4]; S.seg([a * .62, bH + .1, b * .62], [c * (W - .12), H - .15, d * (W - .12)], .035, .035, w, { l: L_WOOD, n: 4 }); S.seg([c * .62, bH + .1, d * .62], [a * (W - .12), H - .15, b * (W - .12)], .035, .035, wl, { l: L_WOOD, n: 4 }); }
-    });
-    piece('deck', 3, S => {
-      S.box(W * 2 + .16, .1, W * 2 + .16, 0, H + .05, 0, w, { l: L_WOOD }); for (const sg of [-1, 1]) S.box(W * 2 + .3, .09, .1, 0, H - .04, sg * (W - .1), wd, { l: L_WOOD });
-      for (const sg of [-1, 1]) S.box(.1, .09, W * 2 + .3, sg * (W - .1), H - .04, 0, wd, { l: L_WOOD });
-      if (lvl >= 1) for (const [a, b] of corners) S.seg([a * (W - .1), H - .55, b * (W - .1)], [a * (W + .06), H - .02, b * (W + .06)], .04, .04, wd, { l: L_WOOD, n: 4 });
-    });
-    piece('rail', 4, S => {
-      const y0 = H + .1;
-      for (let k = 0; k < 4; k++) {
-        const ang = k * HPI, cs = Math.cos(ang), sn = Math.sin(ang);
-        for (let j = 0; j < 5; j++) {
-          if (k === 2 && (j === 1 || j === 2)) continue;
-          const u = (j - 2) * W * .42, hh = (j & 1) ? .34 : .5, x = u * cs + (W + .02) * sn, z = -u * sn + (W + .02) * cs;
-          S.box(W * .4, hh, .06, x, y0 + hh / 2, z, (j & 1) ? w : wl, { l: L_WOOD, r: [0, ang, 0] });
-        }
-      }
-      for (const [a, b] of corners) S.box(.1, .66, .1, a * (W + .02), y0 + .33, b * (W + .02), wd, { l: L_WOOD });
-      if (lvl >= 1) for (const u of lvl === 2 ? [-.5, 0, .5] : [-.35, .35]) { S.cyl(.2, .04, u, y0 + .22, W + .08, lvl === 2 ? COL.ironL : COL.clothB, { n: 8, r: [HPI, 0, 0], l: lvl === 2 ? L_METAL : L_WOOD }); S.sph(.05, u, y0 + .22, W + .11, COL.ironL, { l: L_METAL, w: 5, h: 3, smooth: false }); }
-      if (lvl === 2) for (const sg of [-1, 1]) S.cyl(.2, .04, sg * (W + .08), y0 + .22, .1, COL.clothR, { n: 8, r: [0, 0, HPI], l: L_WOOD });
-    });
-    piece('ladder', 5, S => {
-      for (const sg of [-1, 1]) S.seg([sg * .17, 0, -W - .5], [sg * .17, H + .15, -W - .06], .035, .035, wd, { l: L_WOOD, n: 4 });
-      for (let y = .3; y < H; y += .34) { const u = y / (H + .15); S.box(.36, .04, .05, 0, y, lerp(-W - .5, -W - .06, u), wl, { l: L_WOOD }); }
-    });
-    const bx = -W + .34, bz = -W + .36, by = H + .1 + (lvl === 2 ? .35 : 0);
-    piece('brazier', 6, S => { if (lvl === 2) S.cyl(.2, .38, bx, H + .29, bz, sdk, { n: 6, l: L_MASON }); brazier(S, bx, by, bz, bs); });
-    if (lvl >= 1) piece('flag', 7, S => { S.seg([W - .08, H + .1, -W + .08], [W - .08, H + 1.75, -W + .08], .035, .025, wd, { l: L_WOOD, n: 4 }); const T = new Soup(); clothPanel(T, { x0: 0, x1: .62, yTop: 0, len: .36, z: 0, col: COL.clothR, rng, nx: 3, ny: 2, rag: 0, sway: 1.2 }); S.merge(T, { p: [W - .06, H + 1.7, -W + .08], ao: null }); });
-    mounts.flame = [bx, by + bs * .7, bz]; mounts.flameSize = bs; mounts.top = H + 1.7;
-    mounts.archers = [[[.12, H + .1, .28]], [[-.3, H + .1, .42], [.42, H + .1, .1]], [[-.35, H + .1, .5], [.5, H + .1, .3], [.25, H + .1, -.4]]][lvl];
-  } else if (kind === 'bombard') {
-    const Rr = [1.0, 1.08, 1.15][lvl], H = [1.1, 1.5, 1.9][lvl];
-    piece('plinth', 0, S => { S.cyl(Rr + .22, .26, 0, .13, 0, sdk, { n: 10, l: L_MASON }); if (lvl === 2) S.cyl(Rr + .12, .2, 0, .36, 0, st, { n: 10, l: L_MASON }); });
-    piece('drum', 1, S => {
-      S.cyl(Rr, H, 0, H / 2, 0, st, { n: 10, l: L_MASON, rt: .93, jit: .03 });
-      for (let c = 0; c < 2 + lvl; c++) S.cyl(Rr * (1 - .05 * (.5 + c) / (2 + lvl)) + .012, .16, 0, .35 + c * (H - .5) / (1.5 + lvl), 0, mixC(sdk, sl, rng()), { n: 10, l: L_MASON });
-      S.box(.34, .55, .1, 0, .3, Rr * .97, COL.black, { jit: 0 });
-    });
-    if (lvl >= 1) piece('butt', 2, S => { for (let k = 0; k < 4; k++) { const a = k * HPI + PI / 4; S.box(.36, H * .8, .5, Math.cos(a) * (Rr + .06), H * .36, Math.sin(a) * (Rr + .06), sdk, { l: L_MASON, r: [0, -a + HPI, 0] }); S.box(.4, .12, .56, Math.cos(a) * (Rr + .06), H * .78, Math.sin(a) * (Rr + .06), sl, { l: L_MASON, r: [0, -a + HPI, 0] }); } });
-    if (lvl >= 1) piece('bands', 3, S => { for (const y of lvl === 2 ? [H * .45, H * .8] : [H * .65]) S.cyl(Rr * .965 + .02, .07, 0, y, 0, iron, { n: 10, l: L_METAL, rough: .55 }); });
-    piece('deck', 4, S => { S.cyl(Rr * .93 + .14, .16, 0, H + .02, 0, sl, { n: 10, l: L_MASON }); S.cyl(Rr * .8, .06, 0, H + .12, 0, w, { n: 10, l: L_WOOD }); });
-    piece('rim', 5, S => { for (let k = 0; k < 10; k++) { if (k % 5 === 0) continue; const a = (k + .5) / 10 * TAU + HPI; S.box(.46, .34, .22, Math.cos(a) * Rr * .96, H + .27, Math.sin(a) * Rr * .96, lvl === 2 && (k & 1) ? iron : mixC(sdk, sl, rng()), { l: lvl === 2 && (k & 1) ? L_METAL : L_MASON, r: [0, -a + HPI, 0] }); } });
-    piece('ammo', 6, S => { for (const [x, z] of [[-.42, -.5], [-.24, -.52], [-.33, -.36]]) S.sph(.09, x, H + .22, z, mulC(iron, .8), { l: L_METAL, w: 6, h: 4, smooth: false }); S.sph(.09, -.33, H + .36, -.46, mulC(iron, .8), { l: L_METAL, w: 6, h: 4, smooth: false }); PROP.barrel(S, .45, H + .13, -.5, .75, rng); });
-    const lx = -Rr * .78, lz = .2, lh = H + 1.25 + lvl * .12;
-    piece('lantern', 7, S => {
-      for (const sg of lvl === 2 ? [-1, 1] : [1]) {
-        const x = lx * sg;
-        S.seg([x, H + .1, lz], [x, lh, lz], .04, .035, iron, { l: L_METAL, n: 4 }); S.seg([x, lh, lz], [x - sg * -.0, lh, lz + .32], .03, .03, iron, { l: L_METAL, n: 4 });
-        S.box(.2, .05, .2, x, lh - .08, lz + .32, iron, { l: L_METAL }); S.box(.16, .2, .16, x, lh - .22, lz + .32, COL.ember, { emis: .8, jit: 0 }); S.box(.2, .04, .2, x, lh - .34, lz + .32, iron, { l: L_METAL });
-        for (const [a, b] of corners) S.box(.025, .22, .025, x + a * .09, lh - .22, lz + .32 + b * .09, iron, { l: L_METAL });
-      }
-    });
-    mounts.flame = [lx, lh - .3, lz + .32]; mounts.flameSize = .26 + lvl * .05; mounts.flame2 = lvl === 2 ? [-lx, lh - .3, lz + .32] : null; mounts.top = H + 1.6;
-    mounts.gun = [0, H + .15, .05]; mounts.gunLen = [.95, 1.12, 1.25][lvl]; mounts.gunR = [.15, .18, .215][lvl];
-  } else if (kind === 'spire') {
-    const H = [2.7, 3.4, 4.1][lvl], bas = COL.basalt, basL = COL.basaltL, cu = C(0x8a5a3a);
-    piece('plinth', 0, S => { S.box(1.55, .22, 1.55, 0, .11, 0, basL, { l: L_ROCK }); S.box(1.18, .2, 1.18, 0, .32, 0, bas, { l: L_ROCK }); if (lvl >= 1) for (const [a, b] of corners) S.cone(.16, .5, a * .62, .5, b * .62, basL, { n: 4, l: L_ROCK }); });
-    piece('shaft', 1, S => {
-      S.cyl(.62, H - .42, 0, .42 + (H - .42) / 2, 0, bas, { n: 4, l: L_ROCK, rt: .52, r: [0, PI / 4, 0], jit: .03 });
-      for (let k = 0; k < 4; k++) { const a = k * HPI, n = 3 + lvl; for (let j = 0; j < n; j++) { const u = (j + .7) / (n + .6), y = .42 + u * (H - .42), rr2 = lerp(.62, .32, u) * .7072 + .012; S.box(.07, .2, .02, Math.sin(a) * rr2, y, Math.cos(a) * rr2, COL.crystal, { emis: .5, jit: 0, r: [-.12, a, 0], ro: 'YXZ' }); } }
-    });
-    if (lvl >= 1) piece('bands', 2, S => { for (const u of lvl === 2 ? [.3, .58, .82] : [.4, .75]) S.cyl(lerp(.62, .32, u) + .03, .09, 0, .42 + u * (H - .42), 0, cu, { n: 4, l: L_METAL, r: [0, PI / 4, 0], rough: .45 }); });
-    piece('claws', 3, S => { for (let k = 0; k < 4; k++) { const a = k * HPI + PI / 4, cs = Math.cos(a), sn = Math.sin(a); S.seg([cs * .22, H - .12, sn * .22], [cs * .46, H + .26, sn * .46], .06, .045, basL, { l: L_ROCK, n: 4 }); S.seg([cs * .46, H + .26, sn * .46], [cs * .26, H + .74, sn * .26], .045, .012, lvl ? cu : basL, { l: lvl ? L_METAL : L_ROCK, n: 4 }); } S.cyl(.34, .12, 0, H - .02, 0, basL, { n: 4, l: L_ROCK, r: [0, PI / 4, 0] }); });
-    mounts.crystal = [0, H + .42, 0]; mounts.crystalS = [.2, .24, .29][lvl]; mounts.shards = [0, 2, 4][lvl]; mounts.rings = lvl === 2; mounts.top = H + 1.2; mounts.flame = null; mounts.lightAt = [0, H + .45, 0];
-  } else {
-    const W = [1.5, 1.7, 1.9][lvl], D = [1.3, 1.4, 1.5][lvl], wh = [1.05, 1.25, 1.5][lvl], stoneWalls = lvl === 2;
-    piece('floor', 0, S => { S.box(W + .5, .16, D + .7, 0, .08, .1, sdk, { l: L_MASON }); S.box(.7, .1, .4, 0, .05, D / 2 + .55, st, { l: L_MASON }); });
-    piece('walls', 1, S => {
-      const wc = stoneWalls ? st : C(0x8f8468), wlay = stoneWalls ? L_MASON : L_PLAIN;
-      if (lvl === 1) S.box(W + .04, .5, D + .04, 0, .41, 0, st, { l: L_MASON });
-      S.box(W, wh, D, 0, .16 + wh / 2, 0, wc, { l: wlay, jit: .03 });
-      if (!stoneWalls) { for (const [a, b] of corners) S.box(.12, wh + .04, .12, a * W / 2, .16 + wh / 2, b * D / 2, wd, { l: L_WOOD }); for (const sg of [-1, 1]) { S.box(W, .1, .08, 0, .16 + wh * .55, sg * D / 2, wd, { l: L_WOOD }); S.seg([sg * W * .5, .2, D / 2 + .01], [sg * W * .22, .16 + wh, D / 2 + .01], .04, .04, wd, { l: L_WOOD, n: 4 }); } S.box(.08, .1, D, W / 2, .16 + wh * .55, 0, wd, { l: L_WOOD }); S.box(.08, .1, D, -W / 2, .16 + wh * .55, 0, wd, { l: L_WOOD }); }
-      S.box(.5, .82, .12, 0, .57, D / 2, COL.black, { jit: 0 }); S.box(.66, .1, .16, 0, 1.02, D / 2 + .02, wd, { l: L_WOOD }); for (const sg of [-1, 1]) S.box(.09, .86, .16, sg * .29, .59, D / 2 + .02, wd, { l: L_WOOD });
-      S.box(.24, .24, .08, W * .32, .16 + wh * .62, D / 2 + .01, COL.black, { jit: 0 }); S.box(.08, .3, .3, W / 2 + .01, .16 + wh * .6, 0, COL.black, { jit: 0 });
-    });
-    piece('roof', 2, S => {
-      const rl = lvl === 0 ? L_THATCH : L_SLATE, rc = lvl === 0 ? COL.thatch : COL.slate, y0 = .16 + wh, rh = [.75, .85, .9][lvl], sl2 = Math.atan2(rh, D / 2 + .2), len = Math.hypot(rh, D / 2 + .2) + .12;
-      for (const sg of [-1, 1]) S.box(W + .36, .09, len, 0, y0 + rh / 2 - .02, sg * (D / 4 + .1), rc, { l: rl, r: [sg * sl2, 0, 0] });
-      for (const sg of [-1, 1]) { const T = [[sg * W / 2, y0, -D / 2], [sg * W / 2, y0, D / 2], [sg * W / 2, y0 + rh, 0]]; const gc = stoneWalls ? st : C(0x8f8468); if (sg > 0) S.tri(T[0], T[2], T[1], gc, stoneWalls ? L_MASON : L_PLAIN, .95); else S.tri(T[0], T[1], T[2], gc, stoneWalls ? L_MASON : L_PLAIN, .95); }
-      S.box(W + .44, .1, .14, 0, y0 + rh + .02, 0, wd, { l: L_WOOD });
-      S.box(.26, .5, .26, -W * .3, y0 + rh * .7 + .1, -D * .2, sdk, { l: L_MASON });
-    });
-    piece('rack', 3, S => { const x = -W / 2 - .28; S.box(.06, .7, .06, x, .5, -.3, wd, { l: L_WOOD }); S.box(.06, .7, .06, x, .5, .3, wd, { l: L_WOOD }); S.box(.05, .05, .7, x, .78, 0, w, { l: L_WOOD }); for (const z of [-.2, 0, .2]) { S.seg([x + .06, .12, z], [x - .04, 1.5, z], .018, .018, wl, { l: L_WOOD, n: 4 }); S.cone(.035, .14, x - .045, 1.56, z, COL.steel, { n: 4, l: L_METAL }); } if (lvl >= 1) { S.cyl(.2, .04, W / 2 + .03, .75, -.25, COL.clothB, { n: 8, r: [0, 0, HPI], l: L_WOOD }); } });
-    if (lvl === 2) piece('turret', 4, S => { const x = W / 2 - .2, z = -D / 2 + .2, th = 2.7; S.box(.8, th, .8, x, th / 2 + .16, z, st, { l: L_MASON }); S.box(.94, .16, .94, x, th + .2, z, sl, { l: L_MASON }); for (const [a, b] of corners) S.box(.24, .26, .24, x + a * .35, th + .4, z + b * .35, mixC(sdk, sl, rng()), { l: L_MASON }); S.box(.1, .4, .06, x, th * .7, z + .41, COL.black, { jit: 0 }); });
-    const fx = W / 2 + .12, fz = D / 2 + .5, bs = [.34, .46, .6][lvl];
-    piece('fire', 5, S => { if (lvl === 0) { S.seg([fx, 0, fz], [fx, 1.05, fz], .04, .035, wd, { l: L_WOOD, n: 4 }); S.cyl(.07, .12, fx, 1.1, fz, iron, { n: 6, l: L_METAL, rt: 1.4 }); } else brazier(S, fx, .08, fz, bs + .1); });
-    piece('flag', 6, S => { const x = lvl === 2 ? W / 2 - .2 : -W / 2 + .1, z = lvl === 2 ? -D / 2 + .2 : -D / 2 + .1, y0 = lvl === 2 ? 3.1 : .2, y1 = lvl === 2 ? 4.5 : 2.9; S.seg([x, y0, z], [x, y1, z], .04, .028, wd, { l: L_WOOD, n: 4 }); const T = new Soup(); clothPanel(T, { x0: 0, x1: .7, yTop: 0, len: .46, z: 0, col: COL.clothB, col2: mulC(COL.gold, .6), rng, nx: 4, ny: 3, rag: .2, sway: 1.1 }); S.merge(T, { p: [x + .03, y1 - .06, z], ao: null }); });
-    mounts.flame = lvl === 0 ? [fx, 1.2, fz] : [fx, .08 + (bs + .1) * .72, fz]; mounts.flameSize = bs; mounts.door = [0, 0, D / 2 + .45]; mounts.top = lvl === 2 ? 3.4 : 2.2;
+  function piece(id, draw) {
+    const soup = new Soup();
+    draw(soup);
+    let y = Infinity;
+    for (let i = 1; i < soup.P.length; i += 3) y = Math.min(y, soup.P[i]);
+    for (let i = 1; i < soup.P.length; i += 3) soup.P[i] -= y;
+    pieces.push({ id, y, soup });
   }
-  pieces.sort((a, b) => a.order - b.order);
+  const draw = { archer: archerBlueprint, bombard: bombardBlueprint, spire: spireBlueprint, guard: guardBlueprint }[kind];
+  draw(piece, mounts, lvl);
   return { pieces, mounts };
 }
 
@@ -3174,7 +3864,7 @@ class Tower {
   get range() { return this.def.range[this.lvl]; }
   w(l, out) { out.x = this.x + l[0] * this.cs + l[2] * this.sn; out.y = this.y + l[1]; out.z = this.z - l[0] * this.sn + l[2] * this.cs; return out; }
   begin() {
-    const bp = blueprint(this.kind, this.lvl); this.bp = bp; this.mounts = bp.mounts; this.bt = 0; this.state = this.lvl ? 'upgrade' : 'build';
+    const bp = blueprint(this.kind, this.lvl); this.mounts = bp.mounts; this.bt = 0; this.state = this.lvl ? 'upgrade' : 'build';
     this.clearModel(true);
     const n = bp.pieces.length, gap = Math.min(.2, 1.45 / n);
     bp.pieces.forEach((p, i) => {
@@ -3189,7 +3879,8 @@ class Tower {
   clearModel(keepLights) {
     for (const p of this.pieces) { this.group.remove(p.mesh); p.mesh.geometry.dispose(); } this.pieces.length = 0;
     for (const k of ['staticMesh', 'scaf', 'carriage', 'crystal']) if (this[k]) { this.group.remove(this[k]); this[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); this[k] = null; }
-    this.barrel = null; this.shards = null; this.ringG = null;
+    this.barrel = null; this.core = null; this.shards = null; this.ringG = null;
+    if (this.cmat) { this.cmat.dispose(); this.cmat = null; }
     removeFlame(this.flame); removeFlame(this.flame2); this.flame = this.flame2 = null; this.em.on = keepLights ? this.em.on * .4 : 0;
     this.archers.length = 0;
   }
@@ -3213,25 +3904,63 @@ class Tower {
     if (this.flame) fxEmbers(this.flame.x, this.flame.y, this.flame.z, 10, .2);
   }
   makeGun() {
-    const mt = this.mounts, L = mt.gunLen, r = mt.gunR, S = new Soup(), br = this.lvl === 2 ? COL.iron : COL.bronze;
-    S.cyl(.42, .12, 0, .06, 0, COL.woodD, { n: 8, l: L_WOOD }); for (const sg of [-1, 1]) { S.box(.09, .34, .62, sg * (r + .07), .26, 0, COL.wood, { l: L_WOOD }); S.cyl(.17, .07, sg * (r + .16), .17, -.12, COL.woodD, { n: 8, r: [0, 0, HPI], l: L_WOOD }); }
-    this.carriage = new THREE.Mesh(S.build(), MAT.world); this.carriage.castShadow = this.carriage.receiveShadow = true; this.carriage.position.set(mt.gun[0], mt.gun[1], mt.gun[2]); this.group.add(this.carriage);
-    const Bq = new Soup(), o = () => ({ n: 8, l: L_METAL, r: [HPI, 0, 0], rough: .42 });
-    Bq.cyl(r, L, 0, 0, L / 2 - .28, br, Object.assign(o(), { rt: .8 })); Bq.cyl(r * 1.16, .12, 0, 0, L - .3, br, o()); Bq.cyl(r * .62, .03, 0, 0, L - .235, COL.black, Object.assign(o(), { jit: 0 }));
-    for (const z of [-.2, L * .25, L * .55]) Bq.cyl(r * 1.1 - z * .03, .07, 0, 0, z, mulC(br, .8), o());
-    Bq.sph(r * .9, 0, 0, -.3, br, { l: L_METAL, w: 6, h: 4, smooth: false, rough: .42 }); Bq.sph(r * .32, 0, 0, -.3 - r * .9, mulC(br, .8), { l: L_METAL, w: 5, h: 3, smooth: false });
-    this.barrel = new THREE.Mesh(Bq.build(), MAT.world); this.barrel.castShadow = this.barrel.receiveShadow = true; this.barrel.position.set(0, .4, 0); this.barrel.rotation.x = -.42; this.carriage.add(this.barrel);
-    this.gunYaw = this.yaw;
+    const mt = this.mounts, L = mt.gunLen, r = mt.gunR, p = TOWER_PALETTE, S = new Soup();
+    towerTurning(S, [[0, .47], [.06, .50], [.13, .47], [.20, .37], [.21, 0]], p.copper, L_METAL);
+    for (const sign of [-1, 1]) {
+      const x = sign * (r + .1);
+      towerSpar(S, [[x, .12, -.46], [x, .30, -.24], [x, .42, -.04], [x, .32, .17], [x, .13, .39]],
+        [.095, .12, .14, .12, .08], p.gunmetal, L_METAL);
+      S.cyl(.16, .16, x, .4, 0, p.brass, { l: L_METAL, r: [0, 0, HPI], n: 14, smooth: true, rough: .30 });
+    }
+    this.carriage = new THREE.Mesh(S.build(), MAT.world);
+    this.carriage.castShadow = this.carriage.receiveShadow = true;
+    this.carriage.position.set(...mt.gun); this.group.add(this.carriage);
+    const gun = new Soup(), forward = [HPI, 0, 0], muzzle = L - .2;
+    const coat = this.lvl === 2 ? p.gunmetal : p.copper;
+    towerTurning(gun, [[-.54, .02], [-.50, r * .53], [-.43, r * .87], [-.26, r * 1.07],
+      [.03, r * 1.05], [L * .26, r * .87], [muzzle - .15, r * .76], [muzzle - .10, r * .94],
+      [muzzle - .025, r], [muzzle, r * .88], [muzzle, r * .64], [muzzle - .22, r * .56]],
+      coat, L_METAL, { r: forward, n: 22, rough: .33 });
+    gun.cyl(r * .57, .018, 0, 0, muzzle - .22, COL.black, { r: forward, n: 18, rough: .86 });
+    for (const [z, width] of [[-.28, 1.07], [-.07, 1.06], [L * .23, .90], [muzzle - .09, .95]])
+      towerRim(gun, 0, 0, z, r * width, p.brass, .075, [0, 0, 0]);
+    for (const sign of [-1, 1]) towerSpar(gun, [[sign * r * .57, r * .78, -.27],
+      [sign * r * .74, r * .95, -.13], [sign * r * .71, r, .03], [sign * r * .55, r * .81, .14]],
+      [.025, .034, .034, .025], p.brass, L_METAL, 5);
+    this.barrel = new THREE.Mesh(gun.build(), MAT.world);
+    this.barrel.castShadow = this.barrel.receiveShadow = true;
+    this.barrel.position.set(0, .4, 0); this.barrel.rotation.x = -.42;
+    this.carriage.add(this.barrel); this.gunYaw = this.yaw;
   }
   makeCrystal() {
-    const mt = this.mounts, mk = (sx, sy) => { const S = new Soup(); S.add(gOct(), { s: [sx, sy, sx], c: [1, 1, 1], jit: 0, cf: v => .55 + .45 * smooth(-sy, sy, v.y) + (v.x > 0 ? .12 : 0) }); return S.build(); };
-    this.cmat = new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(.3, .6, 1) });
-    this.crystal = new THREE.Group(); this.crystal.position.set(mt.crystal[0], mt.crystal[1], mt.crystal[2]);
-    const c = new THREE.Mesh(mk(mt.crystalS, mt.crystalS * 1.9), this.cmat); c.castShadow = true; this.crystal.add(c); this.core = c;
+    const mt = this.mounts, p = TOWER_PALETTE;
+    const gem = (r, height) => {
+      const S = new Soup(), n = 7, tip = [0, height, 0], base = [0, -height * .93, 0];
+      for (let i = 0; i < n; i++) {
+        const a = i * TAU / n, b = (i + 1) * TAU / n;
+        const P = towerPolar(a, r, height * .17), Q = towerPolar(b, r, height * .17);
+        const R = towerPolar(a + .16, r * .81, -height * .24), T = towerPolar(b + .16, r * .81, -height * .24);
+        const c = .66 + .24 * Math.cos(a - .3), color = [c * .76, c, 1];
+        S.tri(P, tip, Q, [c, c + .1, 1], L_PLAIN, .2);
+        S.quad(R, P, Q, T, color, L_PLAIN, .2);
+        S.tri(base, R, T, [c * .54, c * .7, .83], L_PLAIN, .2);
+      }
+      return S.build();
+    };
+    this.cmat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    this.crystal = new THREE.Group(); this.crystal.position.set(...mt.crystal);
+    this.core = new THREE.Mesh(gem(mt.crystalS, mt.crystalS * 1.8), this.cmat);
+    this.core.castShadow = true; this.crystal.add(this.core);
     this.shards = [];
-    for (let i = 0; i < mt.shards; i++) { const s = new THREE.Mesh(mk(.07, .16), this.cmat); this.crystal.add(s); this.shards.push(s); }
-    if (mt.rings) { const S = new Soup(); for (let k = 0; k < 7; k++) { if (k === 3) continue; const a = k / 7 * TAU; S.box(.5, .16, .2, Math.cos(a) * 1.0, 0, Math.sin(a) * 1.0, COL.basaltL, { l: L_ROCK, r: [0, -a + HPI, 0] }); } this.ringG = new THREE.Mesh(S.build(), MAT.world); this.ringG.castShadow = true; this.ringG.position.y = -1.25; this.crystal.add(this.ringG); }
-    this.group.add(this.crystal);
+    for (let i = 0; i < mt.shards; i++) {
+      const shard = new THREE.Mesh(gem(.074, .16), this.cmat);
+      this.crystal.add(shard); this.shards.push(shard);
+    }
+    const bands = new Soup(), radius = .65 + .07 * this.lvl;
+    towerRim(bands, 0, 0, 0, radius, p.brass, .06, [.7, .12, .28]);
+    if (this.lvl > 0) towerRim(bands, 0, 0, 0, radius * .90, p.copper, .044, [2.05, -.31, .82]);
+    this.ringG = new THREE.Mesh(bands.build(), MAT.world); this.ringG.castShadow = true;
+    this.crystal.add(this.ringG); this.group.add(this.crystal);
   }
   upgrade() { if (this.lvl >= 2 || this.state !== 'active') return false; this.lvl++; this.spent += this.def.cost[this.lvl]; for (const m of this.men) m.lvlUp = true; this.begin(); return true; }
   sell() {
@@ -3298,12 +4027,15 @@ class Tower {
       const want = Math.atan2(q.x - this.x, q.z - this.z); this.gunYaw = angDamp(this.gunYaw, want, 5, dt); aligned = Math.abs(angDiff(this.gunYaw, want)) < .12;
       if (aligned && this.cool <= 0) {
         this.cool = d.rate[lvl] * rr(.95, 1.08); this.recoil = 1;
-        this.carriage.updateMatrixWorld(true); const mz = _tv.set(0, 0, this.mounts.gunLen - .2).applyMatrix4(this.barrel.matrixWorld);
+        this.carriage.rotation.y = this.gunYaw - this.yaw;
+        this.carriage.updateWorldMatrix(true, true);
+        const mz = _tv.set(0, 0, this.mounts.gunLen - .2).applyMatrix4(this.barrel.matrixWorld);
         const gy = G.B.heightAt(q.x, q.z);
         G.shells.push({ x0: mz.x, y0: mz.y, z0: mz.z, tx: q.x, ty: Math.max(gy, q.y - tgt.hitH) + .05, tz: q.z, t: 0, T, dmg: d.dmg[lvl], splash: d.splash[lvl], tower: this, x: mz.x, y: mz.y, z: mz.z, sm: 0, arc: 1.5 + dist * .2 });
         const dx = Math.sin(this.gunYaw), dz = Math.cos(this.gunYaw);
         lightFlash(mz.x, mz.y + .2, mz.z, 0xffc880, 420, .16, 15);
-        fxTimed(5, mz.x + dx * .2, mz.y + .1, mz.z + dz * .2, 1.9, 1.9, 4, 3, 1.6, 1, .1); fxTimed(3, mz.x + dx * .3, mz.y + .12, mz.z + dz * .3, .9, .9, 4, 3.2, 2.2, 1, .2, { grow: .8 });
+        fxMuzzle(mz.x, mz.y, mz.z, dx, dz, this);
+        fxTimed(3, mz.x + dx * .35, mz.y + .12, mz.z + dz * .35, .83, .75, 3.5, 2.7, 1.8, .9, .2, { grow: .64 });
         for (let i = 0; i < 6; i++) fxSmoke(mz.x + dx * .3, mz.y + .1, mz.z + dz * .3, dx * rr(1, 3.4) + rr(-.5, .5), rr(.3, 1.2), dz * rr(1, 3.4) + rr(-.5, .5), rr(1.2, 2.4), rr(.35, .6), .9, .3, .29, .28, .5, { drag: 2.2, rise: .2 });
         fxSparks(mz.x + dx * .2, mz.y, mz.z + dz * .2, 8, 5, 3, 1.8, .6, { lo: 0, hi: .6 });
         sfx('cannon', this.x, this.z, 1, lvl / 2); FX.shake = Math.min(1, FX.shake + .12);
@@ -3321,17 +4053,19 @@ class Tower {
     const c = this.charge, pulse = .85 + .15 * Math.sin(G.t * (6 + c * 20));
     this.spin += dt * (.8 + c * 5); this.core.rotation.y = this.spin; this.core.position.y = Math.sin(G.t * 1.6 + this.idx) * .05;
     this.shards.forEach((s, i) => { const a = this.spin * .7 + i * TAU / this.shards.length; s.position.set(Math.cos(a) * .58, Math.sin(a * 1.3) * .14 - .05, Math.sin(a) * .58); s.rotation.y = -a * 2; });
-    if (this.ringG) this.ringG.rotation.y = -this.spin * .25;
+    this.ringG.rotation.y = -this.spin * .45;
+    this.ringG.rotation.z = .17 * Math.sin(this.spin * .53) + c * .24;
     const k = (.9 + 4.5 * c * c) * pulse * this.appear; this.cmat.color.setRGB(.28 * k, .62 * k, 1.15 * k);
     this.em.I = (d.light[lvl] + 70 * c * c) * pulse;
     const cp = this.w(this.mounts.crystal, _ap);
+    drawSpireCharge(cp, c, this);
     FX.add.push(cp.x, cp.y, cp.z, 1.5 + c, 1.5 + c, 0, 0, .25, .55, 1.0, (.1 + .22 * c) * pulse, 2, 0, 0, 0);
     if (c > .5 && rnd() < dt * 14 * c) { const a = rnd() * TAU; fxBolt([cp.x, cp.y, cp.z], [cp.x + Math.cos(a) * .7, cp.y + rr(-.5, .5), cp.z + Math.sin(a) * .7], .1, [.45, .7, 1.4], .035); }
     if (c >= 1 && tgt) {
       this.charge = 0; let from = [cp.x, cp.y, cp.z], cur = tgt, dmg = d.dmg[lvl]; const hit = [];
       for (let j = 0; j < d.jumps[lvl] && cur; j++) {
         hit.push(cur); const to = [cur.x, cur.y + cur.hitH, cur.z];
-        fxBolt(from, to, .26 - j * .015, [.5, .78, 1.6], .1 - j * .008);
+        fxBolt(from, to, .26 - j * .015, combatInk(this, COMBAT_ARC), .112 - j * .008);
         fxSparks(to[0], to[1], to[2], 5, 3.5, 1.2, 2, 4, { grav: 3, size: .06 }); fxTimed(2, to[0], to[1], to[2], 1.6, 1.6, .5, .9, 2, .7, .16);
         const cx = cur.x, cz = cur.z; slowMonster(cur, d.slow[lvl], d.slowT[lvl]); hitMonster(cur, dmg, 'bolt', 0, 0, this);
         dmg *= .86; from = to; let nb = null, nd = 3.0 * 3.0;
@@ -3352,6 +4086,8 @@ const _ap2 = { x: 0, y: 0, z: 0, tx: 0, tz: 0 };
 
 function shootArrow(x, y, z, m, dmg, tower) {
   const dist = Math.hypot(m.x - x, m.z - z), T = clamp(dist / 14, .22, .62), q = aimPoint(m, T, _ap2);
+  const c = combatInk(tower, COMBAT_AMBER);
+  fxTimed(5, x, y, z, .82, .82, c[0], c[1], c[2], .98, .14);
   G.arrows.push({ x0: x, y0: y, z0: z, tx: q.x, ty: q.y, tz: q.z, t: 0, T, m, dmg, tower, x, y, z, dx: 0, dy: 0, dz: 1, arc: .25 + dist * .07, alive: true, lI: 22, lCol: 0xff9040, lx: x, ly: y, lz: z, lseed: rnd() * 9, ember: 0 });
 }
 function arrowMatrix(x, y, z, dx, dy, dz) { _tq.setFromUnitVectors(_tz, _tv.set(dx, dy, dz).normalize()); return _tm.compose(_tv.set(x, y, z), _tq, _ts.set(1, 1, 1)); }
@@ -3366,13 +4102,14 @@ function updateProjectiles(dt) {
     a.lx = a.x; a.ly = a.y; a.lz = a.z;
     KIT.arrow.put(arrowMatrix(a.x, a.y, a.z, a.dx, a.dy, a.dz), 0, null);
     const hx = a.x + a.dx * .25, hy = a.y + a.dy * .25, hz = a.z + a.dz * .25;
-    FX.segs.push(hx, hy, hz, .055, hx - a.dx * .95, hy - a.dy * .95, hz - a.dz * .95, .0, 2.6, 1.05, .25, .85);
-    FX.add.push(hx, hy, hz, .3, .3, 0, 0, 3.6, 1.9, .5, 1, 0, 0, 0, 0); FX.add.push(hx, hy, hz, 1.0, 1.0, 0, 0, 1, .45, .12, .22, 2, 0, 0, 0);
-    a.ember += dt * 26; while (a.ember > 1) { a.ember -= 1; fxPart(hx, hy, hz, rr(-.4, .4), rr(-.1, .6), rr(-.4, .4), rr(.25, .6), .05, 2.6, 1.1, .2, { drag: 1.5, rise: .6 }); }
+    drawShotTrail(a, false);
+    const ink = combatInk(a.tower, COMBAT_AMBER);
+    a.ember += dt * 19; while (a.ember > 1) { a.ember -= 1; fxPart(hx, hy, hz, rr(-.4, .4), rr(-.1, .6), rr(-.4, .4), rr(.18, .44), .065, ink[0], ink[1], ink[2], { drag: 1.5, rise: .6 }); }
     if (u >= 1) {
       a.alive = false; swapRemove(A, i);
       if (m && !m.dead && m.hp > 0 && dist2(a.tx, a.tz, m.x, m.z) < 1.0) {
-        fxSparks(a.x, a.y, a.z, 5, 3, 3, 1.5, .4, { size: .055, grav: 6 }); fxTimed(2, a.x, a.y, a.z, .9, .9, 1.6, .8, .25, .8, .12);
+        fxSparks(a.x, a.y, a.z, 5, 3.7, ink[0] + .8, ink[1] + .6, ink[2] + .4, { size: .085, grav: 6 });
+        fxTimed(5, a.x, a.y, a.z, 1.05, 1.05, ink[0], ink[1], ink[2], .86, .15);
         sfx('arrowHit', a.x, a.z, .55, rnd()); hitMonster(m, a.dmg, 'arrow', a.dx, a.dz, a.tower);
       } else if (!m || !m.fly) {
         const gy = B.heightAt(a.x, a.z);
@@ -3392,7 +4129,7 @@ function updateProjectiles(dt) {
     const s = Sh[i]; s.t += dt; const u = Math.min(1, s.t / s.T);
     s.x = lerp(s.x0, s.tx, u); s.z = lerp(s.z0, s.tz, u); s.y = lerp(s.y0, s.ty, u) + s.arc * 4 * u * (1 - u);
     _tm.compose(_tv.set(s.x, s.y, s.z), _tq.setFromAxisAngle(_tz, s.t * 9), _ts.set(1, 1, 1)); KIT.shell.put(_tm, 0, null);
-    FX.add.push(s.x, s.y + .1, s.z, .3, .3, 0, 0, 3.2, 1.5, .3, 1, 0, 0, 0, 0);
+    drawShotTrail(s, true);
     s.sm += dt * 30; while (s.sm > 1) { s.sm -= 1; fxSmoke(s.x, s.y, s.z, rr(-.1, .1), rr(0, .2), rr(-.1, .1), rr(.5, .9), .16, .3, .26, .25, .25, .32, { drag: 1 }); if (rnd() < .5) fxPart(s.x, s.y, s.z, rr(-.5, .5), rr(-.2, .5), rr(-.5, .5), .4, .05, 2.5, 1.1, .2, { grav: 2 }); }
     if (u >= 1) { swapRemove(Sh, i); explodeAt(s.tx, s.ty, s.tz, s.dmg, s.splash, s.tower); }
   }
@@ -3640,7 +4377,10 @@ function strike(a, b, dmg, byMan) {
   const rx = Math.cos(CAM.yaw), rz = -Math.sin(CAM.yaw), se = Math.sin(CAM.elev), ux = -se * Math.sin(CAM.yaw), uz = -se * Math.cos(CAM.yaw);
   const rot = Math.atan2(dx * ux + dz * uz, dx * rx + dz * rz);
   const blade = byMan || (a.def && a.def.blade) || big;
-  if (blade) fxTimed(7, mx, my, mz, big ? 4.2 : 1.55, big ? 4.2 : 1.55, byMan ? 2.2 : 2.0, byMan ? 2.2 : 1.7, byMan ? 2.4 : 1.3, .9, .2, { rot });
+  if (blade) {
+    const ink = byMan ? combatInk(a.tower, COMBAT_STEEL) : COMBAT_AMBER, size = big ? 4.2 : 1.85;
+    fxTimed(7, mx, my, mz, size, size, .78 + ink[0], .72 + ink[1], .68 + ink[2], .96, big ? .29 : .24, { rot });
+  }
   if (byMan) { const metal = !!b.def.armor || (b.def.death === 'bones' && rnd() < .4); fxSparks(b.x - dx / l * b.rad, my, b.z - dz / l * b.rad, metal ? 7 : 3, 3.6, 3, 2.3, 1.2, { size: .055, grav: 7 }); sfx(metal ? 'clash' : 'slash', mx, mz, .7, rnd()); hitMonster(b, dmg, 'sword', dx / l, dz / l, a.tower); a.tower.recent += dmg * .5; }
   else {
     if (big) { fxDust(b.x, b.y + .1, b.z, 10, 1.4, { speed: 3 }); FX.shake = Math.min(1.2, FX.shake + .5); sfx('bossStep', b.x, b.z, 1, 1); fxTimed(4, b.x, b.y + .08, b.z, 4.5, 4.5, 1.2, .9, .6, .5, .35, { ground: true }); }
@@ -4031,11 +4771,11 @@ function updatePhase(dt) {
 // Generating and overcoming cycles intentionally differ (相生 / 相剋).
 const ELEMENT_ORDER = ['wood', 'fire', 'earth', 'metal', 'water'];
 const ELEMENTS = {
-  wood:  { name: 'Wood',  color: '#77d786', rgb: [.45, 1.8, .55], next: 'fire',  beats: 'earth' },
-  fire:  { name: 'Fire',  color: '#ff8650', rgb: [2.5, .65, .16], next: 'earth', beats: 'metal' },
-  earth: { name: 'Earth', color: '#dfb15c', rgb: [1.8, 1.05, .3], next: 'metal', beats: 'water' },
-  metal: { name: 'Metal', color: '#e0e9f4', rgb: [1.8, 2.0, 2.3], next: 'water', beats: 'wood' },
-  water: { name: 'Water', color: '#70c6ff', rgb: [.35, 1.2, 2.5], next: 'wood',  beats: 'fire' },
+  wood:  { name: 'Wood',  color: '#77d786', rgb: [.45, 1.8, .55], motif: 8, next: 'fire',  beats: 'earth' },
+  fire:  { name: 'Fire',  color: '#ff8650', rgb: [2.5, .65, .16], motif: 9, next: 'earth', beats: 'metal' },
+  earth: { name: 'Earth', color: '#dfb15c', rgb: [1.8, 1.05, .3], motif: 10, next: 'metal', beats: 'water' },
+  metal: { name: 'Metal', color: '#e0e9f4', rgb: [1.8, 2.0, 2.3], motif: 11, next: 'water', beats: 'wood' },
+  water: { name: 'Water', color: '#70c6ff', rgb: [.35, 1.2, 2.5], motif: 12, next: 'wood',  beats: 'fire' },
 };
 const ELEMENT_REACTIONS = {
   'wood:fire': 'Burning Vines', 'fire:earth': 'Ash Field', 'earth:metal': 'Shatter Armor',
@@ -4072,7 +4812,7 @@ function updateAshFields() {
     for (const m of G.mons) if (!m.dead && m.hp > 0 && !m.fly && dist2(field.x, field.z, m.x, m.z) < field.radius * field.radius) slowMonster(m, .4, .3);
     if (G.t >= field.nextVisual) {
       field.nextVisual = G.t + .55;
-      fxTimed(4, field.x, field.y + .1, field.z, field.radius * 2, field.radius * 2, 1.1, .55, .18, .42, .65, { ground: true });
+      fxTimed(ELEMENTS.earth.motif, field.x, field.y + .1, field.z, field.radius * 2, field.radius * 2, 2.0, .77, .25, .66, .65, { ground: true });
     }
   }
 }
@@ -4095,8 +4835,10 @@ function applyElementHit(m, damage, tower) {
     G.elementCombos = (G.elementCombos || 0) + 1;
     G.lastReaction = { name: ELEMENT_REACTIONS[pair], until: G.t + 2.4, element: key };
     const c = info.rgb, y = m.y + m.hitH;
-    fxTimed(4, m.x, m.y + .1, m.z, 3.3, 3.3, c[0], c[1], c[2], .75, .45, { ground: true });
-    fxTimed(5, m.x, y, m.z, 1.8, 1.8, c[0], c[1], c[2], .8, .24);
+    const grounded = !m.fly && (key === 'earth' || key === 'wood' || key === 'water');
+    const size = m.def.boss ? 4.4 : 3.4;
+    fxTimed(info.motif, m.x, grounded ? m.y + .12 : y, m.z, size, size, c[0] * 1.5, c[1] * 1.5, c[2] * 1.5, .93, .56, { ground: grounded });
+    fxTimed(5, m.x, y, m.z, 1.35, 1.35, c[0], c[1], c[2], .74, .19);
     if (pair === 'wood:fire') {
       damage *= 1.3;
       for (const o of G.mons.slice()) if (o !== m && !o.dead && o.hp > 0 && dist2(m.x, m.z, o.x, o.z) < 2.2 * 2.2) elementalDamage(o, damage * .35, tower, 'reaction');
@@ -5918,16 +6660,20 @@ function applyCamera() {
 function updateCamera(dt) {
   // Keep the selected tower's menu under the pointer while the battle continues.
   if (UI.menu && !CAM.man) return;
-  const B = G.B; let wx = 0, wz = 0, ws = 7, boss = false;
+  const spectating = !UI.playerActive();
+  let wx = 0, wz = 0, ws = spectating ? 3 : 7, boss = false, active = false;
   if (G.phase === 'play' || G.phase === 'defeat') {
     for (const m of G.mons) {
       if (m.dead || (!m.vis && !m.fly)) continue;
+      active = true;
       let w = 1 + 2.5 * m.prog; if (m.foe) w *= 2.4; if (m.flash > 0) w *= 1.5; if (m.def.boss) { w *= 16; boss = true; }
       wx += m.x * w; wz += m.z * w; ws += w;
     }
     for (const t of G.towers) if (t.recent > 5) { const w = Math.min(4, t.recent / 20); wx += t.x * w; wz += t.z * w; ws += w; }
   }
-  let tx = wx / ws, tz = wz / ws; const l = Math.hypot(tx, tz), lim = lerp(10.5, 6.5, smooth(.62, 1.15, CAM.aspect)); if (l > lim) { tx *= lim / l; tz *= lim / l; }
+  let tx = wx / ws, tz = wz / ws;
+  const l = Math.hypot(tx, tz), lim = spectating ? 13 : lerp(10.5, 6.5, smooth(.62, 1.15, CAM.aspect));
+  if (l > lim) { tx *= lim / l; tz *= lim / l; }
   const away = G.phase === 'clear' || G.phase === 'crumble' || G.phase === 'rise';
   if (away) { tx = 0; tz = 0; }
   CAM.fx = damp(CAM.fx, tx, .9, dt); CAM.fz = damp(CAM.fz, tz, .9, dt);
@@ -5937,7 +6683,11 @@ function updateCamera(dt) {
   if (CAM.man) { CAM.x = CAM.sx = CAM.mx; CAM.z = CAM.sz = CAM.mz; CAM.zoom = CAM.mzoom; }
   else {
     CAM.x = CAM.sx; CAM.z = CAM.sz;
-    const zt = away ? .62 : (G.phase === 'defeat' ? .92 : (boss ? 1.14 : 1));
+    let zt = 1;
+    if (away) zt = .62;
+    else if (G.phase === 'defeat') zt = .92;
+    else if (spectating && active) zt = boss ? 1.58 : 1.28;
+    else if (boss) zt = 1.14;
     CAM.zoom = damp(CAM.zoom, zt, zt < CAM.zoom ? 1.1 : .7, dt);
   }
   CAM.y = damp(CAM.y, away ? -2.2 : .4, 1, dt);
@@ -5986,12 +6736,14 @@ function step(rdt) {
     for (const m of G.mons) drawMonster(m, G.t);
     for (const f of G.men) if (!f.dead) drawFootman(f);
     if (G.phase === 'play') {
-      const k0 = (G.gold >= 70 ? 1 : .5) * (UI.manual ? 1.25 : 1);
       for (let i = 0; i < B.pads.length; i++) {
         const p = B.pads[i]; if (p.tower) continue;
         _mm.compose(_mv.set(p.x, p.y, p.z), _mq.setFromAxisAngle(_upv, p.face + Math.sin(G.t * 1.3 + i * 2.1) * .3), _ms); KIT.marker.put(_mm, 0, null);
-        const w = .5 + .5 * Math.sin(G.t * 2.1 + i * 1.7), sz = 3.7 + .25 * w, a = (.55 + .45 * w) * k0;
-        FX.add.push(p.x, p.y + .07, p.z, sz, sz, 0, 0, 2.6, 1.6, .55, a, 4, 0, .52, 1);
+        if (UI.manual) {
+          const wave = .5 + .5 * Math.sin(G.t * 2.1 + i * 1.7), size = 3.4 + .18 * wave;
+          const alpha = (.18 + .12 * wave) * (G.gold >= 70 ? 1 : .5);
+          FX.add.push(p.x, p.y + .07, p.z, size, size, 0, 0, 2.6, 1.6, .55, alpha, 4, 0, .52, 1);
+        }
       }
     }
   }

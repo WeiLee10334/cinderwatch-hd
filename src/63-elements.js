@@ -2,11 +2,11 @@
 // Generating and overcoming cycles intentionally differ (相生 / 相剋).
 const ELEMENT_ORDER = ['wood', 'fire', 'earth', 'metal', 'water'];
 const ELEMENTS = {
-  wood:  { name: 'Wood',  color: '#77d786', rgb: [.45, 1.8, .55], next: 'fire',  beats: 'earth' },
-  fire:  { name: 'Fire',  color: '#ff8650', rgb: [2.5, .65, .16], next: 'earth', beats: 'metal' },
-  earth: { name: 'Earth', color: '#dfb15c', rgb: [1.8, 1.05, .3], next: 'metal', beats: 'water' },
-  metal: { name: 'Metal', color: '#e0e9f4', rgb: [1.8, 2.0, 2.3], next: 'water', beats: 'wood' },
-  water: { name: 'Water', color: '#70c6ff', rgb: [.35, 1.2, 2.5], next: 'wood',  beats: 'fire' },
+  wood:  { name: 'Wood',  color: '#77d786', rgb: [.45, 1.8, .55], motif: 8, next: 'fire',  beats: 'earth' },
+  fire:  { name: 'Fire',  color: '#ff8650', rgb: [2.5, .65, .16], motif: 9, next: 'earth', beats: 'metal' },
+  earth: { name: 'Earth', color: '#dfb15c', rgb: [1.8, 1.05, .3], motif: 10, next: 'metal', beats: 'water' },
+  metal: { name: 'Metal', color: '#e0e9f4', rgb: [1.8, 2.0, 2.3], motif: 11, next: 'water', beats: 'wood' },
+  water: { name: 'Water', color: '#70c6ff', rgb: [.35, 1.2, 2.5], motif: 12, next: 'wood',  beats: 'fire' },
 };
 const ELEMENT_REACTIONS = {
   'wood:fire': 'Burning Vines', 'fire:earth': 'Ash Field', 'earth:metal': 'Shatter Armor',
@@ -43,7 +43,7 @@ function updateAshFields() {
     for (const m of G.mons) if (!m.dead && m.hp > 0 && !m.fly && dist2(field.x, field.z, m.x, m.z) < field.radius * field.radius) slowMonster(m, .4, .3);
     if (G.t >= field.nextVisual) {
       field.nextVisual = G.t + .55;
-      fxTimed(4, field.x, field.y + .1, field.z, field.radius * 2, field.radius * 2, 1.1, .55, .18, .42, .65, { ground: true });
+      fxTimed(ELEMENTS.earth.motif, field.x, field.y + .1, field.z, field.radius * 2, field.radius * 2, 2.0, .77, .25, .66, .65, { ground: true });
     }
   }
 }
@@ -66,8 +66,10 @@ function applyElementHit(m, damage, tower) {
     G.elementCombos = (G.elementCombos || 0) + 1;
     G.lastReaction = { name: ELEMENT_REACTIONS[pair], until: G.t + 2.4, element: key };
     const c = info.rgb, y = m.y + m.hitH;
-    fxTimed(4, m.x, m.y + .1, m.z, 3.3, 3.3, c[0], c[1], c[2], .75, .45, { ground: true });
-    fxTimed(5, m.x, y, m.z, 1.8, 1.8, c[0], c[1], c[2], .8, .24);
+    const grounded = !m.fly && (key === 'earth' || key === 'wood' || key === 'water');
+    const size = m.def.boss ? 4.4 : 3.4;
+    fxTimed(info.motif, m.x, grounded ? m.y + .12 : y, m.z, size, size, c[0] * 1.5, c[1] * 1.5, c[2] * 1.5, .93, .56, { ground: grounded });
+    fxTimed(5, m.x, y, m.z, 1.35, 1.35, c[0], c[1], c[2], .74, .19);
     if (pair === 'wood:fire') {
       damage *= 1.3;
       for (const o of G.mons.slice()) if (o !== m && !o.dead && o.hp > 0 && dist2(m.x, m.z, o.x, o.z) < 2.2 * 2.2) elementalDamage(o, damage * .35, tower, 'reaction');

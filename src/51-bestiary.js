@@ -1,19 +1,92 @@
 
 SPEC.golem = { hip: .5, pelvisH: .1, torsoH: .56, shX: .36, shY: .44, uArm: .26, lArm: .38, hipX: .15, uLeg: .22, lLeg: .24, stride: .42, lean: .1, stoop: .16, eyeX: .04, eyeY: .1, eyeZ: .16, top: 1.35 };
 
+// Cleavage planes of a basalt plate. Profiles run from base to crown;
+// oblique end planes and unequal bevels give each plate a chipped edge.
+function basaltSlab(S, profile, stone, tilt = 0) {
+  const footprint = [[1,.22],[.62,.9],[-.22,1],[-.87,.67],[-1,-.29],[-.47,-1],[.43,-.91],[.94,-.59]];
+  const rings = profile.map(([x,y,z,rx,rz]) => footprint.map(([u,v]) =>
+    [x + u * rx, y + tilt * u * rx + .07 * v * rz, z + v * rz]));
+  for (let i = 0; i < rings.length - 1; i++) {
+    const lo = rings[i], hi = rings[i + 1];
+    for (let j = 0; j < lo.length; j++) {
+      const k = (j + 1) % lo.length;
+      S.quad(lo[j], hi[j], hi[k], lo[k], stone, L_ROCK, .85);
+    }
+  }
+  const low = rings[0], high = rings[rings.length - 1];
+  for (let j = 1; j < low.length - 1; j++) {
+    S.tri(low[0], low[j], low[j+1], stone, L_ROCK, .85);
+    S.tri(high[0], high[j+1], high[j], stone, L_ROCK, .85);
+  }
+}
+
 function golemKit(cap) {
-  const k = {}, limb = cap * 2, c = [.34, .34, .37], cd = [.22, .22, .25], gl = [1, .9, .8], rk = () => ({ l: L_ROCK, jit: .08 });
-  k.pelvis = new PartBatch(S => { S.rock(.2, 0, 0, 0, cd, { sq: .7 }); }, cap, { rad: .2, shadow: false });
+  const k = {}, limb = cap * 2;
+  const core = C(0x45444c), basalt = C(0x75747e), lip = C(0x93909a), dark = C(0x57565e);
+  k.pelvis = new PartBatch(S => {
+    basaltSlab(S, [[0,-.094,-.019,.145,.105],[0,-.04,-.008,.2,.134],
+      [-.016,.058,.005,.2,.131],[-.024,.095,0,.149,.106]], dark, -.12);
+  }, cap, { rad:.2, shadow:false });
   k.torso = new PartBatch(S => {
-    S.rock(.3, 0, .2, 0, c, { sq: .9 }); S.rock(.27, 0, .4, -.02, c, { sq: .7 }); S.rock(.13, -.1, .56, -.12, cd, { sq: .9 });
-    for (const s of [-1, 1]) S.rock(.19, s * .33, .44, 0, cd, { sq: .8 });
-    S.box(.035, .26, .03, .06, .26, .28, gl, { emis: .1, jit: 0, r: [0, 0, .35] }); S.box(.03, .18, .03, -.07, .3, .28, gl, { emis: .1, jit: 0, r: [0, 0, -.5] }); S.box(.03, .14, .03, 0, .14, .27, gl, { emis: .1, jit: 0, r: [0, 0, 1.2] });
-  }, cap, { rad: .3 });
-  k.head = new PartBatch(S => { S.rock(.14, 0, .1, .03, c, { sq: .85 }); S.box(.22, .05, .1, 0, .17, .1, cd, rk()); S.box(.15, .035, .03, 0, .1, .155, gl, { emis: .22, jit: 0 }); }, cap, { rad: .14, shadow: false });
-  k.uArm = new PartBatch(S => { S.rock(.13, 0, -.12, 0, c, { sq: 1.25 }); }, limb, { rad: .12, shadow: false });
-  k.lArm = new PartBatch(S => { S.rock(.17, 0, -.15, 0, c, { sq: 1.15 }); S.rock(.15, 0, -.36, .02, cd, { sq: .9 }); }, limb, { rad: .15, shadow: false });
-  k.uLeg = new PartBatch(S => { S.rock(.15, 0, -.1, 0, cd, { sq: 1.1 }); }, limb, { rad: .13, shadow: false });
-  k.lLeg = new PartBatch(S => { S.rock(.15, 0, -.12, 0, c, { sq: 1.1 }); S.box(.24, .1, .32, 0, -.24, .04, cd, rk()); }, limb, { rad: .13, shadow: false });
+    // The dark body is continuous behind the overlapping, sheared chest plates.
+    basaltSlab(S, [[0,-.055,0,.155,.119],[0,.103,-.01,.201,.151],
+      [0,.29,-.034,.283,.175],[-.007,.424,-.048,.336,.184],[0,.509,-.055,.142,.124]], core);
+    for (const sd of [-1,1]) {
+      basaltSlab(S, [[sd*.098,.17,.092,.071,.061],[sd*.136,.231,.113,.129,.073],
+        [sd*.158,.364,.111,.164,.095],[sd*.164,.408,.077,.143,.087],
+        [sd*.166,.428,.06,.08,.053]], basalt, sd*.37);
+      basaltSlab(S, [[sd*.274,.33,-.034,.119,.094],[sd*.344,.389,-.034,.176,.153],
+        [sd*.349,.482,-.068,.188,.16],[sd*.297,.549,-.081,.129,.118]], sd < 0 ? lip : basalt, -sd*.33);
+      basaltSlab(S, [[sd*.108,.022,.041,.091,.079],[sd*.093,.066,.08,.128,.095],
+        [sd*.085,.131,.078,.114,.093],[sd*.091,.159,.063,.079,.067]], dark, sd*.22);
+    }
+    basaltSlab(S, [[-.028,.182,-.154,.132,.077],[-.012,.34,-.193,.169,.092],
+      [-.055,.48,-.2,.113,.076],[-.087,.542,-.19,.063,.064]], dark, -.25);
+  }, cap, { rad:.35 });
+  k.head = new PartBatch(S => {
+    basaltSlab(S, [[0,-.041,0,.09,.088],[0,.028,.041,.119,.119],
+      [-.009,.107,-.006,.129,.137],[-.007,.142,-.028,.103,.107]], core);
+    basaltSlab(S, [[.014,.132,.023,.151,.144],[-.006,.169,.032,.155,.151],
+      [-.017,.219,-.003,.136,.124],[-.048,.259,-.048,.079,.083]], basalt, -.11);
+    basaltSlab(S, [[0,-.008,.083,.061,.065],[.006,.023,.105,.094,.068],
+      [0,.06,.109,.105,.068],[0,.075,.098,.082,.049]], dark, .11);
+  }, cap, { rad:.16,shadow:false });
+  k.uArm = new PartBatch(S => {
+    basaltSlab(S, [[0,-.281,-.007,.076,.076],[-.009,-.19,0,.099,.101],
+      [.013,-.04,.004,.128,.127],[.016,.039,-.011,.098,.094]], core, -.08);
+    basaltSlab(S, [[.005,-.192,.037,.079,.077],[.01,-.163,.045,.116,.09],
+      [.014,-.031,.033,.131,.102],[.026,.004,.018,.098,.083]], basalt, .29);
+  }, limb, { rad:.12,shadow:false });
+  k.lArm = new PartBatch(S => {
+    // The long outer splint runs from the elbow to the low knuckle line.
+    basaltSlab(S, [[.004,-.345,.021,.125,.104],[.004,-.25,.017,.097,.094],
+      [-.006,-.082,-.007,.13,.123],[0,.03,-.014,.105,.097]], core, -.1);
+    basaltSlab(S, [[.015,-.259,.043,.103,.097],[.02,-.207,.051,.139,.11],
+      [.017,-.063,.043,.152,.124],[.023,-.029,.023,.112,.103]], basalt, -.32);
+    for (const [x,bottom] of [[-.061,-.426],[.033,-.449],[.106,-.402]]) {
+      basaltSlab(S, [[x,bottom,.056,.039,.054],[x,bottom+.037,.061,.052,.072],
+        [x-.004,-.294,.031,.058,.074]], dark, .13);
+    }
+    basaltSlab(S, [[-.122,-.359,.08,.037,.047],[-.119,-.313,.073,.052,.068],
+      [-.082,-.271,.042,.049,.052]], lip, .22);
+  }, limb, { rad:.16,shadow:false });
+  k.uLeg = new PartBatch(S => {
+    basaltSlab(S, [[0,-.235,0,.088,.083],[0,-.154,.003,.111,.108],
+      [.01,-.024,-.004,.126,.119],[0,.022,-.027,.087,.08]], dark, -.13);
+    basaltSlab(S, [[0,-.199,.079,.074,.047],[-.01,-.134,.078,.103,.066],
+      [.002,-.033,.066,.106,.069],[.007,-.011,.042,.072,.055]], basalt, .28);
+  }, limb, { rad:.13,shadow:false });
+  k.lLeg = new PartBatch(S => {
+    basaltSlab(S, [[0,-.236,-.015,.098,.097],[0,-.19,-.024,.078,.099],
+      [0,-.054,-.016,.108,.111],[0,.027,-.025,.094,.088]], core, .1);
+    basaltSlab(S, [[0,-.195,.044,.067,.051],[-.005,-.15,.047,.094,.071],
+      [.006,-.035,.058,.124,.091],[.016,.005,.043,.087,.069]], basalt, -.34);
+    for (const [x,z] of [[-.058,.108],[.052,.127]]) {
+      basaltSlab(S, [[x,-.251,z,.06,.104],[x,-.222,z,.072,.119],
+        [x,-.178,z-.039,.058,.087],[x,-.161,z-.066,.039,.049]], dark, -.08);
+    }
+  }, limb, { rad:.13,shadow:false });
   return k;
 }
 
@@ -55,11 +128,55 @@ function initBestiary() {
   }, 12, N);
   I.wrapHead = new PartBatch(S => { S.cyl(.16, .07, 0, .26, 0, wrap, { n: 8, l: L_CLOTH }); S.cyl(.158, .05, 0, .09, .01, mulC(wrap, .85), { n: 8, l: L_CLOTH }); S.box(.04, .22, .02, .1, .06, -.15, wrap, { l: L_CLOTH, r: [.3, 0, .2] }); }, 12, N);
   I.crown = new PartBatch(S => {
-    const g = mulC(COL.gold, .9);
-    S.cyl(.165, .07, 0, .3, 0, g, { n: 8, l: L_METAL, rough: .35, emis: .03 });
-    for (let a = 0; a < 6; a++) S.cone(.03, .12, Math.cos(a * 1.047) * .15, .39, Math.sin(a * 1.047) * .15, g, { n: 4, l: L_METAL, rough: .35, emis: .03 });
-    for (const s of [-1, 1]) S.box(.05, .3, .16, s * .17, .12, -.02, C(0x2a4a8a), { l: L_CLOTH });
-    S.ico(.03, 0, .31, .16, [.2, .9, .8], { d: 0, emis: .3, jit: 0 });
+    const gold = COL.gold, lapis = C(0x294462);
+    sculptForm(S, [[0, .221, -.005, .151, .143], [0, .281, -.021, .165, .144],
+      [0, .34, -.024, .153, .127], [0, .377, -.029, .085, .089]], lapis, { l: L_CLOTH, n: 12 });
+    sculptForm(S, [[0, .251, -.005, .167, .143], [0, .274, -.007, .166, .148]], gold, { l: L_METAL, rough: .3, n: 12 });
+    for (const sg of [-1, 1]) {
+      sculptForm(S, [[sg * .119, .285, -.029, .056], [sg * .175, .21, -.034, .061, .097],
+        [sg * .186, .084, .003, .056, .088], [sg * .208, -.015, .068, .044, .064]], lapis, { l: L_CLOTH, n: 8 });
+      for (const h of [.17, .063]) sculptForm(S, [[sg * .181, h, .002, .056, .089],
+        [sg * .182, h - .016, .008, .056, .09]], gold, { l: L_METAL, rough: .4, n: 8 });
+    }
+    sculptForm(S, [[0, .255, .129, .028], [0, .325, .14, .027], [0, .361, .123, .011]], gold, { l: L_METAL, rough: .31 });
+  }, 2, N);
+  I.funeralCollar = new PartBatch(S => {
+    const lapis = C(0x214863);
+    sculptForm(S, [[0, .275, .003, .206, .141], [0, .36, .003, .222, .16],
+      [0, .437, -.009, .217, .135], [0, .465, -.012, .119, .105]], COL.gold, { l: L_METAL, rough: .37, n: 12 });
+    sculptForm(S, [[0, .298, .004, .218, .154], [0, .335, .006, .227, .162]], lapis, { l: L_METAL, rough: .4, n: 12 });
+  }, 2, N);
+  I.warMantle = new PartBatch(S => {
+    const leather = C(0x713d2e), tusk = C(0xeac797);
+    sculptForm(S, [[.16, .29, -.039, .099, .123], [.206, .405, -.064, .165, .177],
+      [.18, .502, -.074, .135, .153], [.118, .528, -.089, .083]], leather, { l: L_CLOTH });
+    for (const [x, z, h] of [[.18, -.16, .82], [.294, -.08, .715], [.32, .034, .625]]) {
+      sculptForm(S, [[x, .43, z, .071], [x + .052, .54, z - .025, .058],
+        [x + .075, h - .065, z - .063, .028], [x + .047, h, z - .115, .003]], tusk, { l: L_BONE, rough: .56 });
+    }
+  }, 2, N);
+  I.glacierMantle = new PartBatch(S => {
+    const ice = C(0xabecff), blue = C(0x3faad8);
+    for (const [x, y, z, h, tilt] of [[-.21,.43,-.07,.39,-.42],[-.085,.47,-.14,.47,-.18],
+      [.06,.46,-.16,.5,.12],[.225,.42,-.08,.4,.36],[.3,.4,.047,.24,.7]]) {
+      S.add(gOct(), { s: [.074,h*.69,.089], p: [x,y+h*.35,z], r: [-.36, x*2, -tilt], c: blue, rough: .18, emis: .14 });
+      S.add(gOct(), { s: [.044,h*.51,.05], p: [x+tilt*.045,y+h*.55,z-.038], r: [-.36,x*2,-tilt], c: ice, rough: .18, emis: .19 });
+    }
+  }, 2, N);
+  I.caldera = new PartBatch(S => {
+    const basalt = C(0x493a3d), lava = C(0xff7928);
+    for (const [x, z, h] of [[-.335,-.035,.28],[-.225,-.15,.41],[-.07,-.21,.54],[.13,-.19,.44],[.292,-.085,.33]]) {
+      const side = Math.sign(x);
+      sculptForm(S, [[x,.38,z,.112,.11],[x+side*.03,.48,z-.018,.096,.094],
+        [x+side*.063,.46+h*.74,z-.07,.085,.07],[x+side*.084,.46+h,z-.1,.036,.045]],basalt,{ l: L_ROCK, n: 5 });
+      sculptForm(S, [[x+side*.065,.45+h*.80,z-.069,.047,.037],
+        [x+side*.083,.47+h,z-.094,.027,.031]],lava,{ n: 5, emis: .6 });
+    }
+    // The fissure sits inside the V cut by the chest plates.
+    sculptForm(S, [[.012,.105,.178,.009],[-.028,.169,.184,.018],[.012,.226,.189,.025],
+      [-.012,.277,.192,.013],[.055,.329,.194,.005]], lava, { n:5, emis:.78 });
+    for (const sd of [-1,1]) sculptForm(S, [[sd*.035,.209,.181,.009],[sd*.104,.201,.187,.014],
+      [sd*.178,.237,.182,.006]], lava, { n:5, emis:.62 });
   }, 2, N);
   I.khopesh = new PartBatch(S => {
     const g = mulC(COL.gold, .85); S.box(.04, .2, .04, 0, 0, 0, COL.leather, {}); S.box(.14, .03, .05, 0, .11, 0, g, { l: L_METAL });
@@ -73,24 +190,60 @@ function initBestiary() {
 
   KIT.spider = {
     body: new PartBatch(S => {
-      const c = [.3, .27, .27], cd = [.19, .17, .18];
-      S.ico(.2, 0, .03, -.2, c, { sc: [.95, .8, 1.25], d: 1 }); S.ico(.13, 0, 0, .08, cd, { sc: [1, .72, 1.1], d: 1 });
-      S.box(.07, .02, .13, 0, .19, -.2, [1, .25, .12], { emis: .12, jit: 0 });
-      for (const s of [-1, 1]) { S.cone(.025, .1, s * .045, -.06, .2, C(0x1a1414), { n: 4, r: [PI - .5, 0, 0] }); for (const [ex, ey, ez] of [[.035, .06, .19], [.075, .05, .16]]) S.box(.022, .022, .02, s * ex, ey, ez, COL.black, { jit: 0 }); }
+      const shell = C(0x7d686a), ridge = C(0xae6260), joint = C(0x443e45);
+      sculptForm(S, [[0,.044,-.419,.027],[0,.052,-.355,.132,.105],[0,.057,-.225,.183,.144],
+        [0,.041,-.108,.162,.125],[0,.014,-.028,.078,.071]],shell,{ n: 10, rough: .36 });
+      sculptForm(S, [[0,.025,-.065,.063],[0,.018,.031,.124,.091],[0,.004,.115,.114,.083],
+        [0,-.004,.19,.058,.06]],joint,{ n: 9, rough: .43 });
+      for (const sg of [-1,1]) {
+        sculptForm(S, [[sg*.098,.14,-.27,.014],[sg*.072,.174,-.223,.018],
+          [sg*.023,.181,-.19,.008]],ridge,{ n: 5, emis: .1 });
+        sculptForm(S, [[sg*.047,.006,.15,.035],[sg*.067,-.033,.192,.026],
+          [sg*.057,-.075,.215,.011],[sg*.042,-.09,.195,.002]],COL.boneD,{ n: 5,l:L_BONE });
+      }
     }, 70, { rad: .2 }),
-    leg: new PartBatch(S => { const c = [.2, .18, .19]; S.seg([0, 0, 0], [.2, .15, 0], .024, .02, c, { n: 4 }); S.seg([.2, .15, 0], [.4, -.17, 0], .02, .009, c, { n: 4 }); }, 560, { rad: .05, shadow: false }),
+    leg: new PartBatch(S => {
+      const chitin = C(0x66545a);
+      sculptForm(S, [[0,0,0,.033],[.087,.084,0,.028],[.211,.166,-.017,.03],
+        [.247,.129,-.019,.021],[.352,-.025,-.005,.015],[.42,-.178,.007,.008],
+        [.439,-.187,.012,.002]],chitin,{ n:5,rough:.42 });
+    }, 560, { rad: .05, shadow: false }),
+    broodCrest: new PartBatch(S => {
+      const carapace = C(0x8d4d76), rim = C(0xddac87);
+      sculptForm(S, [[0,.052,-.51,.028],[0,.112,-.407,.138,.131],[0,.126,-.292,.197,.176],
+        [0,.073,-.149,.178,.14],[0,.053,-.076,.09,.097]],carapace,{ n:12,rough:.33 });
+      for (const sg of [-1,1]) {
+        for (const [z,y,w] of [[-.35,.18,.104],[-.23,.196,.154],[-.113,.14,.125]]) {
+          sculptForm(S, [[sg*w*.62,y,z,.037],[sg*w,y+.049,z-.028,.026],
+            [sg*(w+.034),y+.09,z-.105,.004]],rim,{ n:6,l:L_BONE });
+        }
+        sculptForm(S, [[sg*.063,.067,.086,.034],[sg*.106,.113,.151,.028],
+          [sg*.117,.177,.126,.015],[sg*.108,.219,.087,.002]],rim,{ n:6,l:L_BONE });
+      }
+    }, 2, { rad:.22 })
   };
   KIT.wolf = {
     body: new PartBatch(S => {
-      const f = [.3, .3, .33], fd = [.2, .2, .23];
-      S.ico(.2, 0, .02, .16, f, { sc: [.78, .95, 1.15], d: 1 }); S.ico(.16, 0, 0, -.2, fd, { sc: [.78, .85, 1.35], d: 1 }); S.ico(.1, 0, 0, .3, [.42, .42, .45], { sc: [.7, .7, .6], d: 1 });
-      for (let k = 0; k < 4; k++) S.cone(.045, .13, 0, .2 - k * .02, .2 - k * .13, fd, { n: 4, r: [-.5, 0, 0] });
-      S.seg([0, .08, .3], [0, .2, .46], .11, .085, f, { n: 6 });
-      S.ico(.105, 0, .24, .52, f, { sc: [.9, .85, 1.1], d: 1 }); S.box(.085, .07, .17, 0, .21, .66, fd, {}); S.box(.04, .03, .03, 0, .235, .75, COL.black, { jit: 0 }); S.box(.07, .025, .14, 0, .16, .64, C(0x3a1a18), {});
-      for (const s of [-1, 1]) { S.cone(.035, .1, s * .065, .35, .48, fd, { n: 4 }); S.box(.025, .022, .02, s * .05, .27, .615, COL.black, { jit: 0 }); S.box(.012, .035, .012, s * .03, .165, .7, COL.bone, { jit: 0 }); }
+      const coat = C(0x85818a), mane = C(0x554f5b), cheek = C(0xb3a89c);
+      sculptForm(S, [[0,.018,-.398,.04],[0,.032,-.29,.134,.142],[0,.035,-.157,.134,.121],
+        [0,.046,.018,.116,.139],[0,.065,.143,.156,.188],[0,.086,.235,.134,.168],
+        [0,.166,.336,.103,.132],[0,.218,.43,.076,.105]],coat,{ n:10 });
+      sculptForm(S, [[0,.231,.387,.064],[0,.246,.458,.116,.099],[0,.225,.54,.109,.092],
+        [0,.202,.608,.063,.051],[0,.189,.697,.041,.035]],coat,{ n:9 });
+      S.sph(.035,0,.196,.697,COL.black,{sc:[1.23,.69,.75],w:7,h:4});
+      for (const sg of [-1,1]) {
+        sculptForm(S,[[sg*.073,.26,.453,.051],[sg*.083,.331,.438,.039],[sg*.091,.399,.413,.004]],mane,{n:6});
+        sculptForm(S,[[sg*.061,.18,.521,.043],[sg*.105,.163,.46,.052],[sg*.123,.11,.394,.008]],cheek,{n:6});
+        sculptForm(S,[[sg*.066,.176,.333,.064],[sg*.12,.193,.234,.078],[sg*.164,.134,.134,.012]],mane,{n:7});
+      }
     }, 28, { rad: .22 }),
-    leg: new PartBatch(S => { const fd = [.2, .2, .23]; S.seg([0, 0, 0], [0, -.2, -.03], .055, .038, fd, { n: 5 }); S.seg([0, -.2, -.03], [0, -.39, .02], .034, .026, fd, { n: 5 }); S.box(.06, .035, .09, 0, -.4, .04, [.13, .13, .15], {}); }, 112, { rad: .05, shadow: false }),
-    tail: new PartBatch(S => { S.seg([0, 0, 0], [0, -.07, -.3], .055, .02, [.2, .2, .23], { n: 5 }); }, 28, { rad: .05, shadow: false }),
+    leg: new PartBatch(S => {
+      const fur = C(0x635d62);
+      sculptForm(S, [[0,.025,0,.054],[0,-.065,.006,.06],[0,-.165,-.025,.043],
+        [0,-.265,-.054,.027],[0,-.361,.008,.023],[0,-.387,.039,.042,.032],[0,-.389,.087,.019]],fur,{n:7});
+    }, 112, { rad: .05, shadow: false }),
+    tail: new PartBatch(S => { sculptForm(S,[[0,.014,0,.041],[0,-.012,-.098,.068,.071],
+      [.009,-.056,-.212,.077,.081],[.022,-.105,-.306,.054,.056],[.024,-.163,-.367,.009]],C(0x6f636b),{n:8}); }, 28, { rad:.06,shadow:false })
   };
   KIT.wraith = {
     body: new PartBatch(S => {
@@ -113,11 +266,7 @@ function initBestiary() {
       }
       S.seg([0, -.05, -.15], [0, -.14, -.42], .04, .012, sd, { n: 4 }); S.cone(.04, .08, 0, -.15, -.46, sd, { n: 4, r: [-HPI, 0, 0] });
     }, 24, { rad: .2 }),
-    wing: new PartBatch(S => {
-      const c = [.26, .27, .31], c2 = [.17, .18, .21], pts = [[0, 0, .12], [.3, .06, .2], [.74, .04, .1], [.66, 0, -.1], [.46, 0, -.04], [.36, 0, -.24], [.18, 0, -.1], [0, 0, -.18]];
-      for (let i = 1; i < pts.length - 1; i++) { S.tri(pts[0], pts[i + 1], pts[i], i & 1 ? c : c2, L_PLAIN, .9); S.tri(pts[0], pts[i], pts[i + 1], i & 1 ? c : c2, L_PLAIN, .9); }
-      S.seg([0, 0, .12], [.3, .06, .2], .03, .022, c2, { n: 4 }); S.seg([.3, .06, .2], [.74, .04, .1], .022, .01, c2, { n: 4 });
-    }, 48, { rad: .15, shadow: false }),
+    wing: new PartBatch(S => creatureWing(S, .83, C(0x767786), C(0x635d73)), 48, { rad: .15, shadow: false }),
   };
   KIT.wisp = { core: new PartBatch(S => { S.ico(.07, 0, 0, 0, [.5, .5, .5], { d: 1, emis: .45, jit: 0 }); }, 60, { rad: .07, shadow: false }) };
   const tc = [.2, .29, .15], tcd = [.13, .2, .1], pale = [.46, .46, .28];
@@ -137,15 +286,19 @@ function rigSpider(e) {
   const K = KIT.spider, s = e.scale || 1, fl = e.flash || 0, ph = e.ph, mv = e.mv, Z = [.15, .08, 0, -.08], A = [1.0, .4, -.3, -.9];
   const M0 = xf(_M[0], null, e.x, e.y + (.19 + Math.abs(Math.sin(ph * 2)) * .015 * mv) * s, e.z, -(e.flinch || 0) * .3, e.yaw, Math.sin(ph) * .04 * mv, s, s, s);
   K.body.put(M0, fl, e.tint);
+  if (e.type === 'queen') {
+    const lift = (e.cast || 0) * .13;
+    K.broodCrest.put(xf(_M[10], M0, 0, lift * .17, -.02, lift, 0, 0), fl);
+  }
   for (let i = 0; i < 4; i++) for (const sd of [-1, 1]) {
-    const g = ((i + (sd > 0 ? 0 : 1)) & 1) ? PI : 0, a = A[i] + Math.sin(ph * 2 + g) * .32 * mv, lift = Math.max(0, Math.cos(ph * 2 + g)) * .3 * mv;
+    const g = (((i + (sd > 0 ? 0 : 1)) & 1) ? PI : 0) + i * .23, a = A[i] + Math.sin(ph * 2 + g) * .32 * mv, lift = Math.max(0, Math.cos(ph * 2 + g)) * .3 * mv;
     K.leg.put(xf(_M[1 + i * 2 + (sd > 0 ? 0 : 1)], M0, sd * .09, 0, Z[i], 0, sd > 0 ? -a : PI + a, lift), fl, e.tint);
   }
   return M0;
 }
 function rigWolf(e) {
   const K = KIT.wolf, ph = e.ph, s = e.scale || 1, fl = e.flash || 0, mv = e.mv, g = Math.sin(ph * 2);
-  const M0 = xf(_M[0], null, e.x, e.y + (.43 + Math.abs(g) * .06 * mv) * s, e.z, g * .1 * mv - (e.flinch || 0) * .4, e.yaw, 0, s, s, s);
+  const M0 = xf(_M[0], null, e.x, e.y + (.414 + Math.max(0, -g) * .093 * mv) * s, e.z, g * .135 * mv - (e.flinch || 0) * .4, e.yaw, 0, s, s, s);
   K.body.put(M0, fl, e.tint);
   for (let i = 0; i < 4; i++) { const fr = i < 2, sd = (i & 1) ? -1 : 1, a = Math.sin(ph * 2 + (fr ? 0 : 2.6) + (sd > 0 ? 0 : .5)) * .85 * mv; K.leg.put(xf(_M[4 + i], M0, sd * .1, -.04, fr ? .2 : -.26, a, 0, 0), fl, e.tint); }
   K.tail.put(xf(_M[8], M0, 0, .06, -.4, -.3 + g * .2 * mv, Math.sin(ph + 1) * .3, 0), fl, e.tint);
