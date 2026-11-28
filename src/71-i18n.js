@@ -2,6 +2,23 @@ const I18N = (() => {
   let lang = 'zh';
   try { const saved = localStorage.getItem('cinderwatch.lang'); if (saved === 'en' || saved === 'zh') lang = saved; } catch (e) {}
   const zh = {
+    'Victory':'勝利', 'Defeat':'戰敗', 'Enemies retreat':'敵軍撤退', 'Mid boss':'中型首領', 'Final boss':'最終首領',
+    'Choose one reward':'選擇一項獎勵', 'Supply: +120 gold':'補給：金幣 +120', 'Might: +20% damage':'強攻：傷害 +20%', 'Repair: +5 lives':'修復：生命 +5',
+    'Wood':'木', 'Fire':'火', 'Earth':'土', 'Metal':'金', 'Water':'水',
+    'Wood: poison':'木：中毒', 'Fire: burn':'火：灼燒', 'Earth: slow':'土：緩速', 'Metal: bonus damage':'金：增加傷害', 'Water: slow':'水：緩速',
+    'Wood > Fire: Burn':'木 > 火：燃蔓', 'Fire > Earth: Ash':'火 > 土：灰燼', 'Earth > Metal: Shatter':'土 > 金：碎甲', 'Metal > Water: Chain':'金 > 水：導流', 'Water > Wood: Bind':'水 > 木：纏繞',
+    'Five Elements':'五行玩法', 'Element guide (H)':'五行說明 (H)', 'Close guide':'關閉說明',
+    'Tap a tower to change its rune for free.':'點選防禦塔，可免費更換符文。', 'Wood: poison · Fire: burn':'木：中毒 · 火：灼燒', 'Earth: slow · Metal: bonus damage':'土：緩速 · 金：增加傷害',
+    'Water: slow · enemy colors show elements':'水：緩速 · 敵人色標代表屬性', 'Reaction order:':'相生連攜順序：',
+    'Hit the same enemy in order for a reaction:':'同一敵人依序受擊，可觸發相生連攜：', 'Counters deal 15% more damage:':'相剋時傷害增加 15%：',
+    'Hit the same enemy in order within 3s:':'3 秒內依序命中同一敵人即可連攜：',
+    'Survivors retreat after stage one.':'第一階段結束後，殘敵會撤退。', 'Defeat the mid boss before its countdown ends.':'須在中型首領倒數結束前擊敗牠。',
+    'H opens the element guide':'按 H 開啟五行說明',
+    'Burning Vines':'燃蔓', 'Ash Field':'灰燼', 'Shatter Armor':'碎甲', 'Conduction':'導流', 'Overgrowth':'滋長',
+    'Time ran out':'時間到', 'The beacon fell':'烽火已熄', 'A boss escaped':'首領突破防線', 'Mid boss deadline missed':'未在時限內擊敗中型首領',
+    'Wood > Fire > Earth > Metal > Water > Wood':'木 > 火 > 土 > 金 > 水 > 木', 'Counters deal 15% more damage.':'相剋時傷害增加 15%。',
+    'Wood > Earth > Water > Fire > Metal > Wood':'木 > 土 > 水 > 火 > 金 > 木', 'Bosses resist slowing effects.':'首領受到的緩速效果較弱。',
+    'Play again':'再玩一次',
     'AI commander':'AI 指揮官','You command':'由你指揮','Tap for the AI':'點此交給 AI','Tap a pad to play':'點空地接手','Click here for the AI':'點此交給 AI','Click a pad to take over':'點空地接手指揮',
     'The fire has died':'火焰已熄滅','Boss defeated':'首領已擊敗','A new pass awaits':'前往下一戰場','The pass holds':'成功守住關隘','The beacon is out':'烽火已熄滅',
     'Resume (P)':'繼續 (P)','Pause (P)':'暫停 (P)','Speed (Tab)':'速度 (Tab)','Sound is off (M)':'音效已關 (M)','Sound is on (M)':'音效已開 (M)','Sound':'音效','Tap for sound':'點擊開啟音效','Click for sound':'點擊開啟音效','HD quality (Q)':'高清畫質 (Q)','Classic quality (Q)':'標準畫質 (Q)','Full screen':'全螢幕','Zoom in (+)':'放大 (+)','Zoom out (-)':'縮小 (-)','Follow the fight':'跟隨戰況','Paused':'暫停',
@@ -18,6 +35,15 @@ const I18N = (() => {
     if (Object.prototype.hasOwnProperty.call(zh, s)) return zh[s];
     let m;
     if ((m = /^Wave (\d+)(?: · (.+))?$/.exec(s))) return '第 ' + m[1] + ' 波' + (m[2] ? ' · ' + tr(m[2]) : '');
+    if ((m = /^Stage (\d+)(?: · (\d+:\d+))?$/.exec(s))) return '第 ' + m[1] + ' 階段' + (m[2] ? ' · ' + m[2] : '');
+    if ((m = /^Prepare: (\d+)s$/.exec(s))) return '整備倒數：' + m[1] + ' 秒';
+    if ((m = /^Mid boss · (\d+)s$/.exec(s))) return '中型首領 · ' + m[1] + ' 秒';
+    if ((m = /^(Mid boss|Final boss): (.+)$/.exec(s))) return (m[1] === 'Mid boss' ? '中型首領：' : '最終首領：') + tr(m[2]);
+    if ((m = /^Damage dealt: (\d+)$/.exec(s))) return '累積傷害：' + m[1];
+    if ((m = /^Enemies defeated: (\d+)$/.exec(s))) return '擊敗敵人：' + m[1];
+    if ((m = /^Element reactions: (\d+)$/.exec(s))) return '五行連攜：' + m[1];
+    if ((m = /^Reaction damage: (\d+)$/.exec(s))) return '元素加成傷害：' + m[1];
+    if ((m = /^([123])\. (Supply: \+120 gold|Might: \+20% damage|Repair: \+5 lives)$/.exec(s))) return m[1] + '. ' + tr(m[2]);
     if ((m = /^Next wave in (\d+)$/.exec(s))) return m[1] + ' 秒後下一波';
     if ((m = /^(?:Tap to call|Call now) · \+(\d+)$/.exec(s))) return '提前出兵 · +' + m[1];
     if ((m = /^(\d+) on the road$/.exec(s))) return '路上還有 ' + m[1] + ' 敵人';
@@ -27,6 +53,7 @@ const I18N = (() => {
     if ((m = /^Range ([\d.]+) · Damage (\d+)$/.exec(s))) return '射程 ' + m[1] + ' · 傷害 ' + m[2];
     if ((m = /^Next: (\d+) footmen · (\d+) health$/.exec(s))) return '下級：步兵 ' + m[1] + ' · 生命 ' + m[2];
     if ((m = /^Next: range ([\d.]+) · damage (\d+)$/.exec(s))) return '下級：射程 ' + m[1] + ' · 傷害 ' + m[2];
+    if ((m = /^Next: (.+)$/.exec(s))) return '下波：' + tr(m[1]);
     if ((m = /^(\d+) kills$/.exec(s))) return '擊殺 ' + m[1];
     if ((m = /^Best run: wave (\d+)$/.exec(s))) return '最佳紀錄：第 ' + m[1] + ' 波';
     if ((m = /^(.+): click a pad$/.exec(s))) return tr(m[1]) + '：點選空地';

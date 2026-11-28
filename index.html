@@ -2997,7 +2997,7 @@ function rigToad(e) {
 
 const G = {
   B: null, t: 0, gold: 0, lives: 20, maxLives: 20, wave: 0, slain: 0, level: 0, run: 1,
-  towers: [], mons: [], men: [], arrows: [], shells: [], stuck: [], hbars: [], phase: 'play',
+  towers: [], mons: [], men: [], arrows: [], shells: [], stuck: [], hbars: [], phase: 'play', elementCombos: 0, elementDamage: 0, ashFields: [],
 };
 const TOWER = {
   archer: { name: 'Archer tower', short: 'Archers', icon: 'archer', cost: [70, 90, 140], range: [6.2, 6.8, 7.4], dmg: [9, 11, 14], rate: [.85, .78, .7], n: [1, 2, 3], air: true, ground: true, light: [80, 105, 140], desc: ['Fast flaming arrows.', 'Can hit flyers.'] },
@@ -3163,6 +3163,7 @@ class Tower {
     this.pad = pad; this.kind = kind; this.idx = idx; this.lvl = 0; this.def = TOWER[kind];
     this.x = pad.x; this.y = pad.y; this.z = pad.z; this.yaw = pad.face; this.cs = Math.cos(this.yaw); this.sn = Math.sin(this.yaw);
     this.spent = this.def.cost[0]; this.state = 'build'; this.bt = 0; this.cool = rr(.2, .8); this.kills = 0; this.dealt = 0; this.alive = true; this.recent = 0;
+    this.element = ELEMENT_ORDER[(G.runeNext || 0) % ELEMENT_ORDER.length]; G.runeNext = (G.runeNext || 0) + 1;
     this.group = new THREE.Group(); this.group.position.set(this.x, this.y, this.z); this.group.rotation.y = this.yaw; R.scene.add(this.group);
     this.pieces = []; this.staticMesh = null; this.scaf = null; this.flame = null; this.flame2 = null; this.archers = []; this.men = []; this.respawn = 0;
     this.em = { x: this.x, y: this.y + 3, z: this.z, r: 1, g: .56, b: .26, I: 0, range: 13, on: 0, alive: true, seed: rnd() * 50, spot: kind !== 'spire', dx: this.sn, dz: this.cs, fl: 1, _spot: 0 };
@@ -3444,7 +3445,7 @@ const MON = {
 function spawnMonster(type, o = {}) {
   const B = G.B, def = MON[type], hpMul = o.hpMul || 1, bt = B.bio.tints;
   const m = {
-    type, def, hp: def.hp * hpMul, maxHp: def.hp * hpMul, s: o.s === undefined ? .7 + rnd() * .5 : o.s, lat: o.lat === undefined ? rr(-.85, .85) : o.lat,
+    type, def, element: monsterElement(type), hp: def.hp * hpMul, maxHp: def.hp * hpMul, s: o.s === undefined ? .7 + rnd() * .5 : o.s, lat: o.lat === undefined ? rr(-.85, .85) : o.lat,
     x: 0, y: 0, z: 0, yaw: 0, ph: rnd() * 6, mv: 1, vf: def.spd, spdNow: def.spd, spdMul: rr(.93, 1.07) * (o.spdMul || 1), slowT: 0, slowF: 0,
     flash: 0, flinch: 0, atk: -1, cd: rr(.1, .5), foe: null, prog: 0, vis: false, dead: false, dying: 0, ks: 0, kl: 0, hop: rnd(), rad: def.rad * (o.radMul || 1), mass: def.mass,
     hitH: def.hitH, scale: def.scale * rr(.95, 1.05), fly: !!def.fly, torch: false, flame: null, tint: (bt && bt[type]) || def.tint || null, men: 0, struck: false, step: 0, alive: true, lI: 0, lx: 0, ly: 0, lz: 0, lseed: rnd() * 9, vx: 0, vz: 0, pop: o.pop || 0,
@@ -3467,8 +3468,14 @@ function removeMonster(m) { m.dead = true; m.alive = false; if (m.flame) { remov
 function slowMonster(m, f, t) { if (m.def.boss) { f *= .4; t *= .6; } if (m.def.slowRes) f *= 1 - m.def.slowRes; m.slowF = Math.max(m.slowF, f); m.slowT = Math.max(m.slowT, t); }
 function hitMonster(m, dmg, kind, dx, dz, tower) {
   if (m.dead || m.hp <= 0) return false;
+  const direct = !!tower && kind !== 'element' && kind !== 'reaction';
+  if (direct) dmg *= (G.match && G.match.damageMul) || 1;
   if (m.eth) { if (kind === 'arrow' || kind === 'sword') { if (rnd() < .5) fxTimed(0, m.x + rr(-.2, .2), m.y + m.hitH + rr(-.2, .3), m.z + rr(-.2, .2), .5, .5, .5, .9, 1.8, .7, .18); return false; } dmg *= .5; }
   if (kind === 'arrow' && m.def.armor) { dmg *= m.def.armor; if (rnd() < .6) { fxSparks(m.x, m.y + m.hitH, m.z, 3, 3, 2.4, 2.2, 1.6, { size: .05 }); } }
+  if (direct) { const base = dmg; dmg = applyElementHit(m, dmg, tower); G.elementDamage = (G.elementDamage || 0) + Math.max(0, dmg - base); }
+  else if (tower && (kind === 'element' || kind === 'reaction')) G.elementDamage = (G.elementDamage || 0) + Math.min(m.hp, dmg);
+  // A reaction can kill a nearby sapper, whose explosion may kill this target too.
+  if (m.dead || m.hp <= 0) return true;
   m.hp -= dmg; m.flash = 1; m.flinch = m.def.boss ? Math.max(m.flinch, .25) : 1; m.hitAt = G.t;
   const kb = (kind === 'blast' ? 2.6 : kind === 'sword' ? 1.3 : kind === 'arrow' ? .7 : .2) / Math.sqrt(m.mass);
   if (!m.fly && (dx || dz)) { const p = pathAt(G.B, m.s, _ap); m.ks += (dx * p.tx + dz * p.tz) * kb; m.kl += (-dx * p.tz + dz * p.tx) * kb; }
@@ -3567,7 +3574,7 @@ function drawMonster(m, t) {
   else if (ty === 'colossus' && rnd() < (m.rage ? .5 : .12)) fxPart(m.x + rr(-.7, .7), m.y + rr(.6, 3), m.z + rr(-.7, .7), rr(-.3, .3), rr(.6, 1.8), rr(-.3, .3), rr(.6, 1.2), rr(.05, .08), 2.6, .9, .15, { drag: .3, wob: 1, rise: .3 });
   if (m.torch && m.flame) { const p = RIGOUT.torch; m.flame.x = p.x; m.flame.y = p.y; m.flame.z = p.z; m.lx = p.x; m.ly = p.y + .2; m.lz = p.z; }
   if (m.slowT > 0 && rnd() < .2) { const a = rnd() * TAU; fxBolt([m.x, m.y + m.hitH, m.z], [m.x + Math.cos(a) * m.rad * 1.4, m.y + m.hitH + rr(-.3, .4), m.z + Math.sin(a) * m.rad * 1.4], .08, [.4, .65, 1.3], .028); }
-  if (m.vis || m.fly) G.hbars.push({ x: m.x, y: m.y + m.def.top * sc / m.def.scale + .22, z: m.z, f: sat(m.hp / m.maxHp), boss: !!m.def.boss, man: false, name: m.def.boss ? m.def.name : null });
+  if (m.vis || m.fly) G.hbars.push({ x: m.x, y: m.y + m.def.top * sc / m.def.scale + .22, z: m.z, f: sat(m.hp / m.maxHp), boss: !!m.def.boss, man: false, name: m.def.boss ? m.def.name : null, element: m.element });
 }
 
 function spawnFootman(tower) {
@@ -3655,6 +3662,7 @@ function drawFootman(f) {
 const _units = [];
 function updateUnits(dt) {
   const B = G.B, mons = G.mons, men = G.men, L = B.L, maxLatBase = ROAD_HALF + .04;
+  updateAshFields();
   for (let i = men.length - 1; i >= 0; i--) { const f = men[i]; if (f.gone) { swapRemove(men, i); continue; } footmanThink(f, dt); if (f.gone) swapRemove(men, i); }
   _units.length = 0;
   for (const m of mons) { m.haste = 0; if (!m.dead && !m.fly && !m.def.ghost) _units.push(m); }
@@ -3663,6 +3671,7 @@ function updateUnits(dt) {
   const U = _units, nu = U.length;
   for (const m of mons) {
     if (m.dead) continue;
+    updateElementMonster(m); if (m.dead || (m.hp <= 0 && !m.dying)) continue;
     m.flash = Math.max(0, m.flash - dt * 7); m.flinch = Math.max(0, m.flinch - dt * 4.2);
     if (m.slowT > 0) { m.slowT -= dt; if (m.slowT <= 0) m.slowF = 0; }
     if (m.fly) { updateBat(m, dt); continue; }
@@ -3987,10 +3996,10 @@ function updatePhase(dt) {
   LT.beaconLevel = damp(LT.beaconLevel, G.lives / G.maxLives, 3, dt);
   if (B.beaconFlame) { const f = B.beaconFlame, lv = LT.beaconLevel; f.on = LT.beaconOn; f.size = 2.35 * (.42 + .58 * lv) * (1 - .32 * LT.beaconGutter); f.embers = 1 + 2 * lv + 6 * LT.beaconGutter; }
   for (let i = 1; i < B.flames.length; i++) B.flames[i].on = LT.beaconOn;
-  if (G.phase === 'clear') { if (t > 2.6) setPhase('crumble'); }
+  if (G.phase === 'clear') { if (t > 2.6 && !G.match) setPhase('crumble'); }
   else if (G.phase === 'defeat') {
     for (const tw of G.towers) { tw.em.on = damp(tw.em.on, 0, 1.5 + tw.idx * .15, dt); if (tw.flame) tw.flame.on = tw.em.on; if (tw.flame2) tw.flame2.on = tw.em.on; }
-    if (t > 4.4) { G.level = 0; G.press = Math.max(.8, G.press * .85); G.run++; setPhase('crumble'); }
+    if (t > 4.4 && !G.match) { G.level = 0; G.press = Math.max(.8, G.press * .85); G.run++; setPhase('crumble'); }
   } else if (G.phase === 'crumble') {
     let done = true;
     for (const p of B.pieces) {
@@ -4017,6 +4026,224 @@ function updatePhase(dt) {
     if (B.lit && t > B.igniteAt + .7) { setBoardCasting(B, false); beginBattle(false); }
   }
 }
+
+// Five runes are applied to towers, and enemies carry one element each.
+// Generating and overcoming cycles intentionally differ (相生 / 相剋).
+const ELEMENT_ORDER = ['wood', 'fire', 'earth', 'metal', 'water'];
+const ELEMENTS = {
+  wood:  { name: 'Wood',  color: '#77d786', rgb: [.45, 1.8, .55], next: 'fire',  beats: 'earth' },
+  fire:  { name: 'Fire',  color: '#ff8650', rgb: [2.5, .65, .16], next: 'earth', beats: 'metal' },
+  earth: { name: 'Earth', color: '#dfb15c', rgb: [1.8, 1.05, .3], next: 'metal', beats: 'water' },
+  metal: { name: 'Metal', color: '#e0e9f4', rgb: [1.8, 2.0, 2.3], next: 'water', beats: 'wood' },
+  water: { name: 'Water', color: '#70c6ff', rgb: [.35, 1.2, 2.5], next: 'wood',  beats: 'fire' },
+};
+const ELEMENT_REACTIONS = {
+  'wood:fire': 'Burning Vines', 'fire:earth': 'Ash Field', 'earth:metal': 'Shatter Armor',
+  'metal:water': 'Conduction', 'water:wood': 'Overgrowth',
+};
+function setTowerElement(tower, key) {
+  if (!tower || !tower.alive || !ELEMENTS[key]) return false;
+  tower.element = key; return true;
+}
+function monsterElement(type) {
+  // Stable across runs and immediately recognizable as the same enemy type.
+  let h = 0; for (const c of type) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return ELEMENT_ORDER[h % ELEMENT_ORDER.length];
+}
+function elementStats() { return { combos: G.elementCombos || 0, damage: Math.round(G.elementDamage || 0) }; }
+function elementalDamage(m, damage, tower, kind = 'element') {
+  if (!m || m.dead || m.hp <= 0 || damage <= 0) return;
+  hitMonster(m, damage, kind, 0, 0, tower);
+}
+function updateElementMonster(m) {
+  if (m.dead || m.hp <= 0) return;
+  if (m.elementDot && G.t >= m.elementDot.next) {
+    const dot = m.elementDot;
+    if (G.t >= dot.until) { m.elementDot = null; return; }
+    dot.next += .5; elementalDamage(m, dot.damage, dot.tower);
+  }
+}
+function updateAshFields() {
+  const fields = G.ashFields || (G.ashFields = []);
+  for (let i = fields.length - 1; i >= 0; i--) {
+    const field = fields[i];
+    if (G.t >= field.until) { fields.splice(i, 1); continue; }
+    // Refresh a brief slow only while a ground enemy is actually in the area.
+    for (const m of G.mons) if (!m.dead && m.hp > 0 && !m.fly && dist2(field.x, field.z, m.x, m.z) < field.radius * field.radius) slowMonster(m, .4, .3);
+    if (G.t >= field.nextVisual) {
+      field.nextVisual = G.t + .55;
+      fxTimed(4, field.x, field.y + .1, field.z, field.radius * 2, field.radius * 2, 1.1, .55, .18, .42, .65, { ground: true });
+    }
+  }
+}
+function applyElementHit(m, damage, tower) {
+  const key = tower.element, info = ELEMENTS[key]; if (!info) return damage;
+  const enemy = ELEMENTS[m.element];
+  if (enemy) { if (info.beats === m.element) damage *= 1.15; else if (enemy.beats === key) damage *= .85; }
+  if ((m.shatterUntil || 0) > G.t) damage *= 1.2;
+  if (key === 'metal') damage *= 1.08;
+  if (key === 'earth') slowMonster(m, .16, 1.1);
+  if (key === 'water') slowMonster(m, .22, 1.4);
+  if (key === 'wood' || key === 'fire') {
+    const tick = Math.max(1, damage * (key === 'wood' ? .08 : .11));
+    const next = m.elementDot && m.elementDot.key === key ? m.elementDot.next : G.t + .5;
+    m.elementDot = { key, until: G.t + 2.6, next, damage: tick, tower };
+  }
+  const pair = m.elementMark && m.elementMark + ':' + key;
+  if (pair && ELEMENT_REACTIONS[pair] && G.t <= (m.elementMarkUntil || 0) && G.t >= (m.elementComboUntil || 0)) {
+    m.elementComboUntil = G.t + 2;
+    G.elementCombos = (G.elementCombos || 0) + 1;
+    G.lastReaction = { name: ELEMENT_REACTIONS[pair], until: G.t + 2.4, element: key };
+    const c = info.rgb, y = m.y + m.hitH;
+    fxTimed(4, m.x, m.y + .1, m.z, 3.3, 3.3, c[0], c[1], c[2], .75, .45, { ground: true });
+    fxTimed(5, m.x, y, m.z, 1.8, 1.8, c[0], c[1], c[2], .8, .24);
+    if (pair === 'wood:fire') {
+      damage *= 1.3;
+      for (const o of G.mons.slice()) if (o !== m && !o.dead && o.hp > 0 && dist2(m.x, m.z, o.x, o.z) < 2.2 * 2.2) elementalDamage(o, damage * .35, tower, 'reaction');
+    } else if (pair === 'fire:earth') {
+      const fields = G.ashFields || (G.ashFields = []);
+      if (fields.length >= 16) fields.shift();
+      fields.push({ x: m.x, y: G.B.heightAt(m.x, m.z), z: m.z, radius: 2.4, until: G.t + 3.5, nextVisual: G.t });
+      updateAshFields();
+    } else if (pair === 'earth:metal') {
+      m.shatterUntil = G.t + 3.5; damage *= 1.25;
+    } else if (pair === 'metal:water') {
+      const others = G.mons.filter(o => o !== m && !o.dead && o.hp > 0 && o.vis && dist2(m.x, m.z, o.x, o.z) < 3.5 * 3.5).sort((a,b) => dist2(m.x,m.z,a.x,a.z) - dist2(m.x,m.z,b.x,b.z)).slice(0, 3);
+      for (const o of others) { fxBolt([m.x, y, m.z], [o.x, o.y + o.hitH, o.z], .16, [.4, 1.1, 2.2], .045); elementalDamage(o, damage * .4, tower, 'reaction'); }
+    } else if (pair === 'water:wood') {
+      // Roots ground foes briefly; bosses retain the normal control resistance.
+      if (!m.fly) slowMonster(m, 1, 1.1); damage *= 1.2;
+    }
+    m.elementMark = null; m.elementMarkUntil = 0;
+  } else { m.elementMark = key; m.elementMarkUntil = G.t + 3.2; }
+  return damage;
+}
+
+// Three-minute encounter. The clock is advanced once per visible, unpaused
+// frame by updateMatchClock, independently from the simulation step rate.
+const MATCH_SECONDS = 180;
+const MATCH_REWARDS = ['gold', 'power', 'repair'];
+
+function scheduleMatchStage(stage) {
+  const M = G.match;
+  M.stage = stage; M.state = 'combat'; M.prep = 0; M.combatElapsed = 0;
+  M.rewardChoices = []; M.rewardChosen = null; M.boss = 'none'; M.bossEntity = null;
+  G.bossWave = false; G.bossDown = false; G.waveT = 0; G.k = stage;
+  const q = [];
+  function group(at, type, count, gap, hpMul = 1) {
+    for (let i = 0; i < count; i++) q.push({ t: at + i * gap, type, hpMul });
+  }
+  if (stage === 1) {
+    group(1, 'skel', 6, .65, .9); group(9, 'rat', 6, .32, 1);
+    group(17, 'ghoul', 4, .6, 1); group(23, 'bat', 4, .5, 1);
+    group(29, 'knight', 2, 1, .8);
+  } else if (stage === 2) {
+    group(1, 'spider', 6, .38, 1); group(5, 'knight', 3, .8, .9);
+    // The miniboss enters farther up the road so the battle is resolved within
+    // this short encounter rather than spending most of it walking from spawn.
+    const mid = bossType() === 'ogre' ? 'giant' : 'ogre';
+    q.push({ t: 8, type: mid, hpMul: .46, boss: 'mid', s: Math.max(G.B.cave.s + 1, G.B.L * .19) });
+    group(15, 'wraith', 2, 1, .9); group(22, 'wolf', 4, .6, .9);
+  } else {
+    group(1, 'gargoyle', 3, .65, .85); group(4, 'bomber', 3, .65, .9);
+    q.push({ t: 8, type: bossType(), hpMul: .75, boss: 'final', s: Math.max(G.B.cave.s + 1, G.B.L * .19) });
+    group(18, 'necro', 1, 1, .8); group(20, 'knight', 4, .7, 1);
+  }
+  q.sort((a, b) => a.t - b.t);
+  G.queue = q; G.spawning = true; G.nextIn = 0;
+  M.nextPreview = q.length ? MON[q[0].type].name : '';
+  UI.banner('Stage ' + stage, 2.5, false);
+  sfx('horn', G.B.cave.x, G.B.cave.z, 1.1);
+}
+
+function chooseReward(index) {
+  const M = G.match;
+  if (!M || M.state !== 'prep' || !M.rewardChoices.length || !Number.isInteger(index) || index < 0 || index >= M.rewardChoices.length) return false;
+  const reward = M.rewardChoices[index];
+  M.rewardChoices = []; M.rewardChosen = reward;
+  if (reward === 'gold') G.gold += 120;
+  else if (reward === 'power') M.damageMul += .2;
+  else if (reward === 'repair') G.lives = Math.min(G.maxLives, G.lives + 5);
+  return true;
+}
+
+function beginIntermission() {
+  const M = G.match;
+  // The defeated stage's remaining enemies retreat, leaving a safe build phase.
+  for (const m of G.mons) if (!m.dead) removeMonster(m);
+  G.queue = []; G.spawning = false; G.bossWave = false; G.bossAlive = false;
+  M.state = 'prep'; M.prep = 15; M.rewardChoices = MATCH_REWARDS.slice();
+  M.rewardChosen = null; M.boss = 'none'; M.nextPreview = '';
+  UI.closeMenu(); UI.banner('Enemies retreat', 2.5, false);
+}
+
+function finishMatch(outcome, reason) {
+  const M = G.match;
+  if (!M || M.state === 'victory' || M.state === 'defeat') return;
+  M.state = outcome; M.failureReason = reason || ''; M.prep = 0; M.rewardChoices = [];
+  G.spawning = false; G.queue = []; G.bossAlive = false;
+  if (outcome === 'victory') setPhase('clear'); else setPhase('defeat');
+}
+
+// Called once per rendered frame with real visible, unpaused elapsed seconds.
+function updateMatchClock(dt) {
+  const M = G.match;
+  if (!M || G.paused || G.phase !== 'play' || M.state === 'victory' || M.state === 'defeat' || !isFinite(dt) || dt <= 0) return;
+  M.elapsed = Math.min(MATCH_SECONDS, M.elapsed + dt);
+  M.remaining = Math.max(0, MATCH_SECONDS - M.elapsed);
+  if (G.lives <= 0) { finishMatch('defeat', 'beacon'); return; }
+  if (M.state === 'combat') {
+    M.combatElapsed += dt;
+    const boss = M.bossEntity;
+    if (boss && boss.dead && boss.hp > 0) { finishMatch('defeat', 'boss escaped'); return; }
+    if (M.stage === 3 && boss && boss.hp <= 0) { finishMatch('victory'); return; }
+    if (M.remaining <= 0) { finishMatch('defeat', 'time'); return; }
+    if (M.stage === 1 && M.combatElapsed >= 40) { beginIntermission(); return; }
+    if (M.stage === 2 && boss && boss.dead && boss.hp <= 0 && M.combatElapsed >= 30) { beginIntermission(); return; }
+    // A boss reduced to zero health has been defeated even while its death
+    // animation is still playing; don't turn a last-second win into a loss.
+    if (M.stage === 2 && M.combatElapsed >= 55 && (!boss || boss.hp > 0)) { finishMatch('defeat', 'mid boss'); return; }
+  } else if (M.state === 'prep') {
+    M.prep = Math.max(0, M.prep - dt);
+    // AI chooses an upgrade; manual players get the full prep window to choose.
+    if (M.rewardChoices.length && !UI.playerActive() && M.prep <= 13.5) chooseReward(G.lives <= G.maxLives - 5 ? 2 : 1);
+    if (M.prep <= 0) { if (M.rewardChoices.length) chooseReward(G.lives <= G.maxLives - 5 ? 2 : 1); scheduleMatchStage(M.stage + 1); }
+    if (M.remaining <= 0) finishMatch('defeat', 'time');
+  }
+}
+
+// Keep existing construction, economy and autonomous tower-placement logic.
+const _beginOriginalBattle = beginBattle;
+beginBattle = function(first) {
+  _beginOriginalBattle(first);
+  G.speed = 1; G.paused = false; G.slain = 0; G.elementCombos = 0; G.elementDamage = 0; G.runeNext = 0; G.lastReaction = null; G.ashFields = [];
+  G.match = { remaining: MATCH_SECONDS, elapsed: 0, stage: 1, combatElapsed: 0, prep: 0,
+    state: 'combat', rewardChoices: [], rewardChosen: null, damageMul: 1,
+    nextPreview: '', boss: 'none', bossEntity: null, failureReason: '' };
+  scheduleMatchStage(1);
+};
+
+updateWaves = function() {
+  const M = G.match;
+  if (!M || G.phase !== 'play') return;
+  if (G.lives <= 0) { finishMatch('defeat', 'beacon'); return; }
+  if (M.state !== 'combat') return;
+  G.waveT = M.combatElapsed;
+  while (G.queue.length && G.queue[0].t <= M.combatElapsed && G.mons.length < 85) {
+    const e = G.queue.shift(), mob = spawnMonster(e.type, { hpMul: e.hpMul, s: e.s });
+    if (e.boss) {
+      M.boss = e.boss; M.bossEntity = mob; G.bossWave = true; G.bossAlive = true;
+      UI.banner((e.boss === 'mid' ? 'Mid boss: ' : 'Final boss: ') + mob.def.name, 3.2, true);
+      sfx('hornBoss', G.B.cave.x, G.B.cave.z, 1.1);
+    }
+  }
+  G.spawning = G.queue.length > 0;
+  G.bossAlive = !!(M.bossEntity && !M.bossEntity.dead && M.bossEntity.hp > 0);
+  M.nextPreview = G.queue.length ? MON[G.queue[0].type].name : '';
+};
+
+// Intermissions have a fixed 15-second build window; they cannot be skipped.
+callWaveEarly = function() { return false; };
 
 const PX = (() => {
   const LINE = 9, CAP = 7, GAP = 1, CACHE_MAX = 500;
@@ -4490,6 +4717,23 @@ const I18N = (() => {
   let lang = 'zh';
   try { const saved = localStorage.getItem('cinderwatch.lang'); if (saved === 'en' || saved === 'zh') lang = saved; } catch (e) {}
   const zh = {
+    'Victory':'勝利', 'Defeat':'戰敗', 'Enemies retreat':'敵軍撤退', 'Mid boss':'中型首領', 'Final boss':'最終首領',
+    'Choose one reward':'選擇一項獎勵', 'Supply: +120 gold':'補給：金幣 +120', 'Might: +20% damage':'強攻：傷害 +20%', 'Repair: +5 lives':'修復：生命 +5',
+    'Wood':'木', 'Fire':'火', 'Earth':'土', 'Metal':'金', 'Water':'水',
+    'Wood: poison':'木：中毒', 'Fire: burn':'火：灼燒', 'Earth: slow':'土：緩速', 'Metal: bonus damage':'金：增加傷害', 'Water: slow':'水：緩速',
+    'Wood > Fire: Burn':'木 > 火：燃蔓', 'Fire > Earth: Ash':'火 > 土：灰燼', 'Earth > Metal: Shatter':'土 > 金：碎甲', 'Metal > Water: Chain':'金 > 水：導流', 'Water > Wood: Bind':'水 > 木：纏繞',
+    'Five Elements':'五行玩法', 'Element guide (H)':'五行說明 (H)', 'Close guide':'關閉說明',
+    'Tap a tower to change its rune for free.':'點選防禦塔，可免費更換符文。', 'Wood: poison · Fire: burn':'木：中毒 · 火：灼燒', 'Earth: slow · Metal: bonus damage':'土：緩速 · 金：增加傷害',
+    'Water: slow · enemy colors show elements':'水：緩速 · 敵人色標代表屬性', 'Reaction order:':'相生連攜順序：',
+    'Hit the same enemy in order for a reaction:':'同一敵人依序受擊，可觸發相生連攜：', 'Counters deal 15% more damage:':'相剋時傷害增加 15%：',
+    'Hit the same enemy in order within 3s:':'3 秒內依序命中同一敵人即可連攜：',
+    'Survivors retreat after stage one.':'第一階段結束後，殘敵會撤退。', 'Defeat the mid boss before its countdown ends.':'須在中型首領倒數結束前擊敗牠。',
+    'H opens the element guide':'按 H 開啟五行說明',
+    'Burning Vines':'燃蔓', 'Ash Field':'灰燼', 'Shatter Armor':'碎甲', 'Conduction':'導流', 'Overgrowth':'滋長',
+    'Time ran out':'時間到', 'The beacon fell':'烽火已熄', 'A boss escaped':'首領突破防線', 'Mid boss deadline missed':'未在時限內擊敗中型首領',
+    'Wood > Fire > Earth > Metal > Water > Wood':'木 > 火 > 土 > 金 > 水 > 木', 'Counters deal 15% more damage.':'相剋時傷害增加 15%。',
+    'Wood > Earth > Water > Fire > Metal > Wood':'木 > 土 > 水 > 火 > 金 > 木', 'Bosses resist slowing effects.':'首領受到的緩速效果較弱。',
+    'Play again':'再玩一次',
     'AI commander':'AI 指揮官','You command':'由你指揮','Tap for the AI':'點此交給 AI','Tap a pad to play':'點空地接手','Click here for the AI':'點此交給 AI','Click a pad to take over':'點空地接手指揮',
     'The fire has died':'火焰已熄滅','Boss defeated':'首領已擊敗','A new pass awaits':'前往下一戰場','The pass holds':'成功守住關隘','The beacon is out':'烽火已熄滅',
     'Resume (P)':'繼續 (P)','Pause (P)':'暫停 (P)','Speed (Tab)':'速度 (Tab)','Sound is off (M)':'音效已關 (M)','Sound is on (M)':'音效已開 (M)','Sound':'音效','Tap for sound':'點擊開啟音效','Click for sound':'點擊開啟音效','HD quality (Q)':'高清畫質 (Q)','Classic quality (Q)':'標準畫質 (Q)','Full screen':'全螢幕','Zoom in (+)':'放大 (+)','Zoom out (-)':'縮小 (-)','Follow the fight':'跟隨戰況','Paused':'暫停',
@@ -4506,6 +4750,15 @@ const I18N = (() => {
     if (Object.prototype.hasOwnProperty.call(zh, s)) return zh[s];
     let m;
     if ((m = /^Wave (\d+)(?: · (.+))?$/.exec(s))) return '第 ' + m[1] + ' 波' + (m[2] ? ' · ' + tr(m[2]) : '');
+    if ((m = /^Stage (\d+)(?: · (\d+:\d+))?$/.exec(s))) return '第 ' + m[1] + ' 階段' + (m[2] ? ' · ' + m[2] : '');
+    if ((m = /^Prepare: (\d+)s$/.exec(s))) return '整備倒數：' + m[1] + ' 秒';
+    if ((m = /^Mid boss · (\d+)s$/.exec(s))) return '中型首領 · ' + m[1] + ' 秒';
+    if ((m = /^(Mid boss|Final boss): (.+)$/.exec(s))) return (m[1] === 'Mid boss' ? '中型首領：' : '最終首領：') + tr(m[2]);
+    if ((m = /^Damage dealt: (\d+)$/.exec(s))) return '累積傷害：' + m[1];
+    if ((m = /^Enemies defeated: (\d+)$/.exec(s))) return '擊敗敵人：' + m[1];
+    if ((m = /^Element reactions: (\d+)$/.exec(s))) return '五行連攜：' + m[1];
+    if ((m = /^Reaction damage: (\d+)$/.exec(s))) return '元素加成傷害：' + m[1];
+    if ((m = /^([123])\. (Supply: \+120 gold|Might: \+20% damage|Repair: \+5 lives)$/.exec(s))) return m[1] + '. ' + tr(m[2]);
     if ((m = /^Next wave in (\d+)$/.exec(s))) return m[1] + ' 秒後下一波';
     if ((m = /^(?:Tap to call|Call now) · \+(\d+)$/.exec(s))) return '提前出兵 · +' + m[1];
     if ((m = /^(\d+) on the road$/.exec(s))) return '路上還有 ' + m[1] + ' 敵人';
@@ -4515,6 +4768,7 @@ const I18N = (() => {
     if ((m = /^Range ([\d.]+) · Damage (\d+)$/.exec(s))) return '射程 ' + m[1] + ' · 傷害 ' + m[2];
     if ((m = /^Next: (\d+) footmen · (\d+) health$/.exec(s))) return '下級：步兵 ' + m[1] + ' · 生命 ' + m[2];
     if ((m = /^Next: range ([\d.]+) · damage (\d+)$/.exec(s))) return '下級：射程 ' + m[1] + ' · 傷害 ' + m[2];
+    if ((m = /^Next: (.+)$/.exec(s))) return '下波：' + tr(m[1]);
     if ((m = /^(\d+) kills$/.exec(s))) return '擊殺 ' + m[1];
     if ((m = /^Best run: wave (\d+)$/.exec(s))) return '最佳紀錄：第 ' + m[1] + ' 波';
     if ((m = /^(.+): click a pad$/.exec(s))) return tr(m[1]) + '：點選空地';
@@ -4530,7 +4784,7 @@ const UI = (() => {
     ctx: null, s: 3, insetTop: 0, goldShown: 0, hurt: 0, coins: [], msg: null, hover: null, menu: null, armed: null, idle: 99, mx: -1, my: -1, inside: false,
     btns: [], hotBtn: null, press: null, gp: { sel: -1, t: 0, prev: [] , active: false }, goldBump: 0, deny: 0, hintT: 0, titleT: 0, rangeMesh: null, padMesh: null, soundRect: null, cmdRect: null, manual: false, moved: 99, focus: 0, slainBump: 0, lastSlain: 0,
     touch: false, ptrs: new Map(), gest: null, lastTap: { t: -9, x: 0, y: 0 }, waveRect: null, followRect: null, menuRect: null, wake: null, panning: false,
-    hud: [], tips: [], tip: null, keys: new Set(), sndArmed: false, vvT: 0, vvN: 0,
+    hud: [], tips: [], tip: null, keys: new Set(), sndArmed: false, vvT: 0, vvN: 0, guide: false,
   };
   const COLR = { bg: 'rgba(9,11,17,0.86)', bg2: 'rgba(24,27,38,0.94)', bd: '#5d4c35', bdHi: '#e8b04a', tx: '#efe4cd', dim: '#a79e8a', amber: '#e8b04a', ember: '#ff8a3c', cold: '#8fc7ff', red: '#e5553c', dark: '#0b0d14', ok: '#9fd08a' };
   const _pv = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3();
@@ -4615,15 +4869,17 @@ const UI = (() => {
       if (PAN[e.code] && !e.ctrlKey && !e.metaKey && !e.altKey) { U.keys.add(e.code); e.preventDefault(); }
       if (e.repeat) return; audioGesture(); U.keepAwake(); U.touch = false;
       const k = e.key;
-      if (k >= '1' && k <= '4') { pickKind(TOWER_KINDS[+k - 1]); e.preventDefault(); }
+      if (G.match && G.match.rewardChoices && G.match.rewardChoices.length && k >= '1' && k <= '3') { touchInput(); chooseReward(+k - 1); e.preventDefault(); }
+      else if (k >= '1' && k <= '4') { pickKind(TOWER_KINDS[+k - 1]); e.preventDefault(); }
       else if (k === ' ' || k === 'Enter') { callWave(); e.preventDefault(); }
-      else if (k === 'Escape') { U.closeMenu(); }
+      else if (k === 'Escape') { if (U.guide) U.guide = false; else U.closeMenu(); }
       else if (k === 'u' || k === 'U') { const t = (U.menu && U.menu.tower) || (U.hover && U.hover.tower); if (t) { touchInput(); doUpgrade(t); } }
       else if (k === 'x' || k === 'X' || k === 'Delete' || k === 'Backspace') { const t = U.menu && U.menu.tower; if (t) { touchInput(); if (U.menu.sellArm) doSell(t); else { U.menu.sellArm = true; sfx('uiHover', t.x, t.z, .8); } } }
       else if (k === 'p' || k === 'P') { togglePause(); }
       else if (k === 'q' || k === 'Q') { toggleQuality(); }
       else if (k === 'l' || k === 'L') { toggleLanguage(); }
-      else if (k === 'Tab') { cycleSpeed(); e.preventDefault(); }
+      else if (k === 'h' || k === 'H') { U.guide = !U.guide; }
+      else if (k === 'Tab') { if (!G.match) cycleSpeed(); e.preventDefault(); }
       else if (k === '0') { camReset(); }
       else if (k === 'm' || k === 'M') { setMute(!AU.muted); }
       else if (k === '+' || k === '=') { camZoomBy(1.4); }
@@ -4775,6 +5031,7 @@ const UI = (() => {
       c.globalAlpha = b.f >= .999 ? .4 : .95;
       c.fillStyle = COLR.dark; c.fillRect(x - pix, y - pix, w + 2 * pix, h + 2 * pix);
       c.fillStyle = b.man ? '#7fb6ea' : (b.f > .5 ? '#d9a13c' : b.f > .25 ? '#e0762c' : '#e04a32'); c.fillRect(x, y, Math.max(pix, Math.round(w * b.f)), h);
+      if (b.element && ELEMENTS[b.element]) { c.fillStyle = ELEMENTS[b.element].color; c.fillRect(x - 4 * pix, y - pix, 2 * pix, h + 2 * pix); }
       c.globalAlpha = 1;
       if (b.boss) text(b.name, p.x, y - LH - 2 * pix, COLR.tx, { align: 'c', outline: COLR.dark });
     }
@@ -4790,9 +5047,18 @@ const UI = (() => {
       PX.icon(c, st[0], x, iy, s, st[0] === 'flame' ? .55 + .45 * (G.lives / G.maxLives) : 1); if (st[0] === 'coin') { goldPos.x = x + iw * s / 2; goldPos.y = iy + ih * s / 2; }
       x += iw * s + 2 * s; text(st[1], x, y0 + Math.round((hS - LH) / 2) + s, st[2]); x += Math.max(tw(st[1]), tw('000')) + 6 * s;
     }
-    const wn = 'Wave ' + Math.max(1, waveNumber()), callable = G.phase === 'play' && !G.spawning && !G.bossWave && G.nextIn > .4;
+    const match = G.match, clock = match ? Math.max(0, Math.ceil(match.remaining)) : 180;
+    const clockText = Math.floor(clock / 60) + ':' + String(clock % 60).padStart(2, '0');
+    const wn = match ? 'Stage ' + match.stage + ' · ' + clockText : 'Wave ' + Math.max(1, waveNumber());
+    const callable = !match && G.phase === 'play' && !G.spawning && !G.bossWave && G.nextIn > .4;
     let sub, frac = -1;
-    if (G.phase === 'play') { if (!G.spawning && !G.bossWave && G.nextIn > 0) { sub = callable && (tch || over(U.waveRect ? U.waveRect.x : -1, U.waveRect ? U.waveRect.y : -1, U.waveRect ? U.waveRect.w : 0, U.waveRect ? U.waveRect.h : 0)) ? (tch ? 'Tap to call · +' : 'Call now · +') + Math.round(G.nextIn * 3) : 'Next wave in ' + Math.ceil(G.nextIn); frac = 1 - G.nextIn / 6.5; } else { const n = G.mons.length + G.queue.length; sub = n + ' on the road'; } }
+    if (match && match.state === 'prep') { sub = 'Prepare: ' + Math.ceil(match.prep) + 's'; frac = 1 - match.prep / 15; }
+    else if (match && match.state === 'victory') sub = 'Victory';
+    else if (match && match.state === 'defeat') sub = 'Defeat';
+    else if (match && match.boss === 'mid') sub = 'Mid boss · ' + Math.max(0, Math.ceil(55 - match.combatElapsed)) + 's';
+    else if (match && match.boss === 'final') sub = 'Final boss';
+    else if (match && match.nextPreview) sub = 'Next: ' + match.nextPreview;
+    else if (G.phase === 'play') { if (!G.spawning && !G.bossWave && G.nextIn > 0) { sub = callable && (tch || over(U.waveRect ? U.waveRect.x : -1, U.waveRect ? U.waveRect.y : -1, U.waveRect ? U.waveRect.w : 0, U.waveRect ? U.waveRect.h : 0)) ? (tch ? 'Tap to call · +' : 'Call now · +') + Math.round(G.nextIn * 3) : 'Next wave in ' + Math.ceil(G.nextIn); frac = 1 - G.nextIn / 6.5; } else { const n = G.mons.length + G.queue.length; sub = n + ' on the road'; } }
     else sub = G.phase === 'defeat' ? 'The fire has died' : G.phase === 'clear' ? 'Boss defeated' : 'A new pass awaits';
     const bw = PX.iconSize('banner')[0] * s, wW = Math.max(bw + 3 * s + tw(wn), tw(sub), tw('Next wave in 0'), tw('Tap to call · +00')) + pad * 2 + 4 * s, hW = LH * 2 + pad * 2 + s;
     const you = U.playerActive(), ct = you ? 'You command' : 'AI commander', cs = tch ? (you ? 'Tap for the AI' : 'Tap a pad to play') : (you ? 'Click here for the AI' : 'Click a pad to take over');
@@ -4824,7 +5090,7 @@ const UI = (() => {
     const play = G.phase === 'play' || G.phase === 'defeat', nR = (fullscreenOK() && tch ? 3 : 2), rightW = nR * zb + (nR - 1) * g3;
     let xl = 5 * s + iL;
     sq('pause', xl, zb, togglePause, G.paused ? 'Resume (P)' : 'Pause (P)', bars, G.paused); xl += zb + g3;
-    sq('speed', xl, zb, cycleSpeed, 'Speed (Tab)', label(G.speed + 'x', G.speed > 1 ? COLR.amber : COLR.tx), G.speed > 1); xl += zb + g3;
+    if (!match) { sq('speed', xl, zb, cycleSpeed, 'Speed (Tab)', label(G.speed + 'x', G.speed > 1 ? COLR.amber : COLR.tx), G.speed > 1); xl += zb + g3; }
     { const on = AU.ready && !AU.muted, icn = on ? 'sound' : 'mute', k = Math.max(s, Math.floor(zb / 14)), [iw2, ih2] = PX.iconSize(icn), lbl = tch ? 'Tap for sound' : 'Click for sound', wl = iw2 * s + 3 * s + tw(lbl) + pad * 2;
       const wide = !AU.ready && xl + wl + g3 + 2 * (zb + g3) + rightW + 5 * s + iR <= W;
       U.soundRect = sq('sound', xl, wide ? wl : zb, soundTap, AU.ready ? (AU.muted ? 'Sound is off (M)' : 'Sound is on (M)') : 'Sound', (x, y) => { if (wide) { PX.icon(c, icn, x + pad, y + Math.round((zb - ih2 * s) / 2), s, .85); text(lbl, x + pad + iw2 * s + 3 * s, y + Math.round((zb - LH) / 2) + s, COLR.tx); } else PX.icon(c, icn, x + Math.round((zb - iw2 * k) / 2), y + Math.round((zb - ih2 * k) / 2), k, AU.ready ? 1 : .8); }, !AU.ready);
@@ -4834,11 +5100,15 @@ const UI = (() => {
     const langX = langOnSecondRow ? 5 * s + iL : xl, langY = langOnSecondRow ? yB - zb - g3 : yB;
     sq('language', langX, zb, toggleLanguage, I18N.lang === 'zh' ? 'English (L)' : '中文 (L)', label(I18N.lang === 'zh' ? '中' : 'EN', COLR.tx), false, langY);
     if (!langOnSecondRow) xl += zb + g3;
+    let helpX = langOnSecondRow ? langX + zb + g3 : xl, helpY = langY;
+    if (helpY === yB && helpX + zb + g3 > Wr - 5 * s - rightW) { helpX = 5 * s + iL; helpY = yB - zb - g3; }
+    sq('guide', helpX, zb, () => { U.guide = !U.guide; }, 'Element guide (H)', label('?', COLR.tx), U.guide, helpY);
+    if (helpY === yB) xl = helpX + zb + g3;
     let xr = Wr - 5 * s - zb; const cur = camZoomNow();
     if (nR === 3) { sq('full', xr, zb, toggleFull, 'Full screen', corners, false); xr -= zb + g3; }
     sq('zin', xr, zb, () => camZoomBy(1.5), 'Zoom in (+)', glyph('+', cur < 2.99 ? COLR.tx : '#5a5448'), false); xr -= zb + g3;
     sq('zout', xr, zb, () => camZoomBy(1 / 1.5), 'Zoom out (-)', glyph('-', cur > camZoomMin() + .01 ? COLR.tx : '#5a5448'), false);
-    let yUp = langOnSecondRow ? langY - g3 : yB - g3;
+    let yUp = Math.min(langY, helpY) - g3;
     if (CAM.man && play) {
       const lbl = 'Follow the fight', w = tw(lbl) + pad * 2, fits = xr - g3 - w >= xl, xf2 = fits ? xr - g3 - w : Wr - w - 5 * s, yf = fits ? yB + Math.round((zb - hB) / 2) : yB - g3 - hB, hotF = over(xf2, yf, w, hB);
       plate(xf2, yf, w, hB, hotF ? { bd: COLR.bdHi, bg: COLR.bg2 } : { bd: '#8a6a3a' }); text(lbl, xf2 + pad, yf + pad - s, COLR.tx);
@@ -4855,7 +5125,7 @@ const UI = (() => {
     } else {
       const first = U.titleT < 16, a = tch ? sat(Math.min(U.titleT - 7.2, first ? 1 : 3 - U.moved, U.manual && !first ? 0 : 1, 62 - U.titleT)) : sat(Math.min(U.titleT - 7.2, 3 - Math.min(U.moved, U.idle > 20 ? U.moved : 0) + (U.titleT < 18 ? 8 : 0)));
       if (a > .02 && !U.menu && !G.paused) {
-        const parts = (tch ? ['Tap a pad to build', 'Drag to look around', 'Pinch or double-tap to zoom'] : ['Click a pad to build', '1-4 pick a tower', 'Space calls the next wave', 'Wheel zooms, drag moves the view']).map(I18N.tr);
+        const parts = (tch ? ['Tap a pad to build', 'Drag to look around', 'Pinch or double-tap to zoom'] : ['Click a pad to build', '1-4 pick a tower', match ? 'H opens the element guide' : 'Space calls the next wave', 'Wheel zooms, drag moves the view']).map(I18N.tr);
         let lines = [parts.join(' · ')]; if (tw(lines[0]) + pad * 2 > boxW) { lines = parts.length > 3 ? [parts.slice(0, 2).join(' · '), parts.slice(2).join(' · ')] : parts; if (lines.some(l => tw(l) + pad * 2 > boxW)) lines = parts; }
         let w = 0; for (const l of lines) w = Math.max(w, tw(l)); w += pad * 2; const h = LH * lines.length + pad * 2 - s, hx = Math.round((iL + Wr - w) / 2), hy = yUp - h;
         if (w <= boxW) { c.globalAlpha = a; plate(hx, hy, w, h); lines.forEach((l, k) => text(l, hx + w / 2, hy + pad - s + k * LH, COLR.dim, { align: 'c' })); c.globalAlpha = 1; }
@@ -4866,6 +5136,10 @@ const UI = (() => {
       const px = a * a * q.sx + 2 * a * e * q.cx + e * e * goldPos.x, py = a * a * q.sy + 2 * a * e * q.cy + e * e * goldPos.y;
       PX.icon(c, 'coin', Math.round(px - 4 * s * .75), Math.round(py - 4 * s * .75), Math.max(2, s - 1), 1);
       if (u >= 1) { U.goldShown = Math.min(G.gold, U.goldShown + q.value); U.goldBump = 1; sfx('coin', CAM.x, CAM.z, .35, rnd()); U.coins.splice(i, 1); }
+    }
+    if (G.lastReaction && G.lastReaction.until > G.t && !U.msg && !U.guide) {
+      const label = G.lastReaction.name, w = tw(label) + pad * 2, h = LH + pad * 2 - s, x = Math.round((W - w) / 2), y = y0 + topH + 4 * s;
+      plate(x, y, w, h, {bd:ELEMENTS[G.lastReaction.element].color}); text(label, W / 2, y + pad - s, ELEMENTS[G.lastReaction.element].color, {align:'c'});
     }
     if (U.msg) {
       const m = U.msg; m.t += R.frameDt; const a = sat(Math.min(m.t * 3, (m.dur - m.t) * 2));
@@ -4908,7 +5182,14 @@ const UI = (() => {
         const ul = maxed ? 'Max level' : 'Upgrade ' + upc, sl = m.sellArm ? 'Confirm +' + refund : 'Sell +' + refund, iw9 = 9 * s, bw3 = Math.max(tw(ul), tw(sl), tw('Confirm +' + refund)) + iw9 + 11 * s, bh = (tch ? 24 : 15) * s, by0 = Math.round((bh - LH) / 2);
         const st = t.kind === 'guard' ? d.n[t.lvl] + ' footmen · ' + d.hp[t.lvl] + ' health' : 'Range ' + d.range[t.lvl].toFixed(1) + ' · Damage ' + d.dmg[t.lvl];
         const nx = maxed ? t.kills + ' kills' : (t.kind === 'guard' ? 'Next: ' + d.n[L1] + ' footmen · ' + d.hp[L1] + ' health' : 'Next: range ' + d.range[L1].toFixed(1) + ' · damage ' + d.dmg[L1]);
-        const wP = Math.max(bw3 * 2 + 3 * s, tw(d.name) + 26 * s, tw(st), tw(nx)) + mp * 2, hP = mp * 2 + LH * 3 + 6 * s + bh, [px, py] = place(wP, hP);
+        const runeNames = { wood: 'Wood', fire: 'Fire', earth: 'Earth', metal: 'Metal', water: 'Water' };
+        const runeShort = I18N.lang === 'zh' ? {wood:'木',fire:'火',earth:'土',metal:'金',water:'水'} : {wood:'Wd',fire:'Fi',earth:'Ea',metal:'Me',water:'Wa'};
+        const runeTips = {wood:'Wood: poison',fire:'Fire: burn',earth:'Earth: slow',metal:'Metal: bonus damage',water:'Water: slow'};
+        const comboTips = {wood:'Wood > Fire: Burn',fire:'Fire > Earth: Ash',earth:'Earth > Metal: Shatter',metal:'Metal > Water: Chain',water:'Water > Wood: Bind'};
+        const activeRune = t.element in runeNames ? t.element : 'wood';
+        const runeW = 25 * s, runeGap = 2 * s, runeRowW = runeW * 5 + runeGap * 4, runeH = (tch ? 22 : 17) * s;
+        const wP = Math.max(bw3 * 2 + 3 * s, tw(d.name) + 26 * s, tw(st), tw(nx), runeRowW, tw(comboTips[activeRune])) + mp * 2;
+        const hP = mp * 2 + LH * 6 + 12 * s + bh + runeH, [px, py] = place(wP, hP);
         U.menuRect = { x: px, y: py, w: wP, h: hP };
         plate(px, py, wP, hP); text(d.name, px + mp, py + mp - s, COLR.amber);
         for (let i = 0; i < 3; i++) PX.icon(c, i <= t.lvl ? 'star' : 'starEmpty', px + wP - mp - (3 - i) * 6 * s, py + mp, s);
@@ -4918,8 +5199,63 @@ const UI = (() => {
         PX.icon(c, 'upgrade', px + mp + 4 * s, by + by0 + r.dy, s, can ? 1 : .4); text(ul, px + mp + 4 * s + iw9 + 3 * s, by + by0 + r.dy, can ? COLR.tx : (maxed ? COLR.dim : COLR.red));
         r = button(px + mp + bwf + 3 * s, by, bwf, bh, 'sell', true, () => { if (!m.sellArm) { m.sellArm = true; sfx('uiHover', t.x, t.z, .8); } else { buzz(16); doSell(t); } }, null, m.sellArm);
         PX.icon(c, 'sell', px + mp + bwf + 7 * s, by + by0 + r.dy, s); text(sl, px + mp + bwf + 7 * s + iw9 + 3 * s, by + by0 + r.dy, m.sellArm ? COLR.ember : COLR.tx);
+        const ry = by + bh + 3 * s;
+        text(runeTips[activeRune], px + mp, ry, ELEMENTS[activeRune].color);
+        const rrY = ry + LH + 2 * s, rrX = px + Math.round((wP - runeRowW) / 2);
+        ELEMENT_ORDER.forEach((key, i) => {
+          const bx = rrX + i * (runeW + runeGap), chosen = key === activeRune;
+          const br = button(bx, rrY, runeW, runeH, 'rune-' + key, true, () => { touchInput(); setTowerElement(t, key); sfx('uiClick', t.x, t.z, .6); }, null, chosen);
+          text(runeShort[key], bx + runeW / 2, rrY + Math.round((runeH - LH) / 2) + br.dy, ELEMENTS[key].color, { align: 'c' });
+        });
+        text(comboTips[activeRune], px + mp, rrY + runeH + 2 * s, COLR.dim);
+        text('Damage dealt: ' + Math.round(t.dealt || 0), px + mp, rrY + runeH + LH + 3 * s, COLR.dim);
       }
       c.globalAlpha = 1;
+    }
+    if (match && match.rewardChoices && match.rewardChoices.length && match.state === 'prep') {
+      const labels = {gold:'Supply: +120 gold', power:'Might: +20% damage', repair:'Repair: +5 lives'};
+      const panelW = Math.min(Wr - iL - 12 * s, Math.max(125 * s, ...match.rewardChoices.map(key => tw(labels[key] || key) + 18 * s)));
+      const rowH = (tch ? 22 : 16) * s, panelH = pad * 2 + LH + 3 * s + match.rewardChoices.length * (rowH + 2 * s);
+      const bx = Math.round((iL + Wr - panelW) / 2), by = clamp(Math.round(H * .3), R.hudTop + 4 * s, Hb - panelH - 7 * s);
+      plate(bx, by, panelW, panelH, {bd:COLR.bdHi, bg:COLR.bg2});
+      text('Choose one reward', bx + panelW / 2, by + pad - s, COLR.amber, {align:'c'});
+      match.rewardChoices.forEach((key, i) => {
+        const x = bx + pad, y = by + pad + LH + 3 * s + i * (rowH + 2 * s), w = panelW - 2 * pad, h = rowH;
+        const hov = over(x, y, w, h), down = U.press === 'reward-' + i;
+        plate(x, y + (down ? s : 0), w, h, {bd:hov ? COLR.bdHi : COLR.bd, bg:hov ? 'rgba(55,48,36,.98)' : COLR.bg});
+        text((i + 1) + '. ' + (labels[key] || key), x + 3 * s, y + Math.round((h - LH) / 2) + (down ? s : 0), COLR.tx);
+        const b = {id:'reward-' + i, x, y, w, h, fn:() => { touchInput(); chooseReward(i); sfx('uiClick', CAM.x, CAM.z, .7); }}; U.btns.unshift(b); if (hov) hot = b;
+      });
+    }
+    if (U.guide && match && match.state !== 'victory' && match.state !== 'defeat') {
+      const source = ['Five Elements', 'Tap a tower to change its rune for free.', 'Wood: poison · Fire: burn', 'Earth: slow · Metal: bonus damage', 'Water: slow · enemy colors show elements', 'Hit the same enemy in order within 3s:', 'Wood > Fire > Earth > Metal > Water > Wood', 'Counters deal 15% more damage:', 'Wood > Earth > Water > Fire > Metal > Wood', 'Survivors retreat after stage one.', 'Defeat the mid boss before its countdown ends.', 'Bosses resist slowing effects.'];
+      const w = Math.min(Wr - iL - 12 * s, 210 * s), closeH = (tch ? 23 : 17) * s;
+      let gs = s, lines = [];
+      const makeLines = scale => { const out = []; for (const entry of source) { const str = I18N.tr(entry), chinese = /[\u2e80-\u9fff]/.test(str); let line = ''; for (const part of chinese ? [...str] : str.split(' ')) { const next = line ? line + (chinese ? '' : ' ') + part : part; if (line && PX.measure(next) * scale > w - pad * 2) { out.push(line); line = part; } else line = next; } if (line) out.push(line); } return out; };
+      lines = makeLines(gs); while (gs > 1 && pad * 3 + lines.length * PX.LINE * gs + closeH > H - 6 * s) { gs--; lines = makeLines(gs); }
+      const glh = PX.LINE * gs, h = pad * 3 + lines.length * glh + closeH, x = Math.round((iL + Wr - w) / 2), y = Math.max(3 * s, Math.round((H - h) / 2));
+      c.fillStyle = 'rgba(4,7,12,.65)'; c.fillRect(0, 0, W, H); plate(x, y, w, h, {bd:COLR.bdHi, bg:COLR.bg2});
+      lines.forEach((line, i) => PX.text(c, line, x + pad, y + pad + i * glh, gs, i === 0 ? COLR.amber : COLR.tx));
+      const cx = x + pad, cy = y + pad * 2 + lines.length * glh, cw = w - 2 * pad, hoverClose = over(cx, cy, cw, closeH);
+      plate(cx, cy, cw, closeH, {bd:COLR.bdHi, bg:hoverClose ? 'rgba(65,48,28,.98)' : COLR.bg});
+      text('Close guide', cx + cw / 2, cy + Math.round((closeH - LH) / 2), COLR.amber, {align:'c'});
+      U.menuRect = {x:0, y:0, w:W, h:H}; U.hud.length = 0; U.btns.length = 0;
+      const close = {id:'close-guide', x:cx, y:cy, w:cw, h:closeH, fn:() => { U.guide = false; }}; U.btns.push(close); if (hoverClose) hot = close;
+    }
+    if (match && (match.state === 'victory' || match.state === 'defeat')) {
+      c.fillStyle = 'rgba(4,7,12,.64)'; c.fillRect(0, 0, W, H);
+      const reasons = {time:'Time ran out', beacon:'The beacon fell', 'boss escaped':'A boss escaped', 'mid boss':'Mid boss deadline missed'};
+      const lines = [match.state === 'victory' ? 'Victory' : 'Defeat'];
+      if (match.state === 'defeat' && reasons[match.failureReason]) lines.push(reasons[match.failureReason]);
+      lines.push('Enemies defeated: ' + G.slain, 'Element reactions: ' + (G.elementCombos || 0), 'Reaction damage: ' + Math.round(G.elementDamage || 0));
+      const w = Math.min(Wr - iL - 12 * s, Math.max(118 * s, ...lines.map(v => tw(v) + pad * 4)));
+      const buttonH = (tch ? 23 : 18) * s, h = pad * 3 + LH * lines.length + buttonH + 6 * s, x = Math.round((iL + Wr - w) / 2), y = Math.round((H - h) / 2);
+      plate(x, y, w, h, {bd:COLR.bdHi, bg:COLR.bg2});
+      lines.forEach((line, i) => text(line, x + w / 2, y + pad + i * LH, i === 0 ? COLR.amber : COLR.tx, {align:'c'}));
+      const ry = y + pad * 2 + LH * lines.length, rx = x + pad, rw = w - 2 * pad, hov = over(rx, ry, rw, buttonH);
+      plate(rx, ry, rw, buttonH, {bd:COLR.bdHi, bg:hov ? 'rgba(65,48,28,.98)' : COLR.bg});
+      text('Play again', x + w / 2, ry + Math.round((buttonH - LH) / 2), COLR.amber, {align:'c'});
+      const b = {id:'restart', x:rx, y:ry, w:rw, h:buttonH, fn:() => location.reload()}; U.btns.length = 0; U.btns.push(b); if (hov) hot = b;
     }
     if (hot !== U.hotBtn && hot) sfx('uiHover', CAM.x, CAM.z, .5);
     U.hotBtn = hot;
@@ -5580,6 +5916,8 @@ function applyCamera() {
   R.dofD = (BH - _ct.x) * _cd.x - _ct.y * _cd.y + (BH - _ct.z) * _cd.z;
 }
 function updateCamera(dt) {
+  // Keep the selected tower's menu under the pointer while the battle continues.
+  if (UI.menu && !CAM.man) return;
   const B = G.B; let wx = 0, wz = 0, ws = 7, boss = false;
   if (G.phase === 'play' || G.phase === 'defeat') {
     for (const m of G.mons) {
@@ -5688,7 +6026,12 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (now - _last < 10.5) return;
   const raw = (now - _last) / 1000, rdt = Math.min(.05, Math.max(.001, raw)); _last = now; R.frameDt = rdt;
-  if (G.paused) { updateCamera(rdt); UI.update(rdt); } else for (let i = 0; i < G.speed; i++) step(rdt);
+  if (G.paused || document.hidden) { updateCamera(rdt); UI.update(rdt); } else {
+    // The match and preparation clocks follow visible, unpaused elapsed time,
+    // independently of frame rate, slow motion, or simulation speed.
+    if (!document.hidden) updateMatchClock(Math.max(0, raw));
+    for (let i = 0; i < G.speed; i++) step(rdt);
+  }
   R.fade = Math.min(1, R.fade + rdt * 1.6);
   applyCamera(); renderFrame(); UI.draw();
   if (document.hidden || raw > .25) { _acc = 0; _frames = 0; return; }
@@ -5732,9 +6075,9 @@ function boot() {
   document.addEventListener('visibilitychange', () => { AU.setPaused(document.hidden); UI.dropTouches(); if (!document.hidden) { _last = performance.now(); UI.keepAwake(); } });
   window.addEventListener('blur', () => UI.dropTouches());
   for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => setTimeout(resizeRenderer, 60));
-  window.__cw = { G, R, CAM, UI, LT, FX, AI, PX, MON, step, setPhase, spawnMonster, hitMonster, MAT, tick(dt, render) { R.frameDt = dt; step(dt); R.fade = 1; applyCamera(); if (render) renderFrame(); UI.draw(); }, bench(n = 40) { const gl = R.renderer.getContext(), px = new Uint8Array(4); applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let i = 0; i < n; i++) { applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } return +((performance.now() - t0) / n).toFixed(2); }, build(i, kind, lvl) { const pad = G.B.pads[i]; if (pad.tower) return; G.gold += 999; const t = buildTower(pad, kind, false); for (let k = 0; k < 90; k++) step(1 / 30); for (let l = 0; l < (lvl || 0); l++) { G.gold += 999; upgradeTower(t); for (let k = 0; k < 90; k++) step(1 / 30); } return t.kind + t.lvl; } };
+  window.__cw = { G, R, CAM, UI, LT, FX, AI, PX, MON, step, setPhase, spawnMonster, hitMonster, MAT, tick(dt, render) { R.frameDt = dt; updateMatchClock(dt); step(dt); R.fade = 1; applyCamera(); if (render) renderFrame(); UI.draw(); }, bench(n = 40) { const gl = R.renderer.getContext(), px = new Uint8Array(4); applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let i = 0; i < n; i++) { applyCamera(); renderFrame(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); } return +((performance.now() - t0) / n).toFixed(2); }, build(i, kind, lvl) { const pad = G.B.pads[i]; if (pad.tower) return; G.gold += 999; const t = buildTower(pad, kind, false); for (let k = 0; k < 90; k++) step(1 / 30); for (let l = 0; l < (lvl || 0); l++) { G.gold += 999; upgradeTower(t); for (let k = 0; k < 90; k++) step(1 / 30); } return t.kind + t.lvl; } };
   if (HASH.k) G.k = +HASH.k;
-  if (HASH.ff) { const n = Math.round(+HASH.ff * 30); for (let i = 0; i < n; i++) step(1 / 30); CAM.sx = CAM.fx; CAM.sz = CAM.fz; R.fade = 1; }
+  if (HASH.ff) { const n = Math.round(+HASH.ff * 30); for (let i = 0; i < n; i++) { updateMatchClock(1 / 30); step(1 / 30); } CAM.sx = CAM.fx; CAM.sz = CAM.fz; R.fade = 1; }
   if (HASH.phase) setPhase(HASH.phase);
   if (HASH.cam) { const c = HASH.cam.split(',').map(Number); window.__cw.lock = c; }
   const ld = document.getElementById('load'); if (ld) ld.remove();
