@@ -29,14 +29,16 @@
 
 ## 英雄
 
-| 英雄 | 生命 | 適合的任務 |
+| 英雄 | 生命 | 普通攻擊與絕招 |
 | --- | ---: | --- |
-| 先鋒騎士 | 260 | 在咽喉處同時攔住最多三名地面敵人，用劍和盾分擔壓力。 |
-| 法師 | 104 | 隔著前排打擊聚集的地面敵人，法術同時波及周圍。 |
-| 精靈遊俠 | 136 | 迅速換位，在橋側或後段用弓遠射，也能攻擊飛行敵人。 |
-| 雙刃決鬥家 | 158 | 移動最快，適合搶救快被突破的路段。雙刀輪流造成 16、16 點傷害，第三刀交叉重斬造成 36 點傷害。 |
+| 先鋒騎士 | 260 | 持劍盾攔住最多三名地面敵人。**盾震**可震傷並緩速身邊的敵軍，騎士短時間內受到的傷害也會降低。 |
+| 法師 | 104 | 從遠處以法術打擊地面敵群。**星落**能轟擊聚集的敵軍，適合在守衛擋住敵人時施放。 |
+| 精靈遊俠 | 136 | 用長弓攻擊地面與空中目標。**疾風箭雨**可一次瞄準最多五名敵人，適合攔截成群飛過防線的敵軍。 |
+| 雙刃決鬥家 | 158 | 每第三刀交叉重斬。**緋刃圓舞**優先鎖定近處首領，連斬三次，適合趁首領和護衛交錯時集中火力。 |
 
-英雄抵達指派的位置後會就地防守。點另一塊可走的地面即可重新部署。陣亡的英雄會在 **10 秒後**於最後一道城門滿血復活。暫停、開啟指南或切到背景分頁時，復活計時也會暫停。四張 900 × 900 選角立繪由 ImageGen 生成，戰場上的模型、雙刀動作、盾牌、法杖與弓以 Three.js 製作。[角色圖與生成提示](assets/heroes/README.md)
+英雄開場會從最後一道城門往前線布防。點可通行的地面可改派防區，英雄會追擊附近合適的目標，敵人退去後再回防。選騎士可以守住彎道擋兵，選法師可以守在炮塔側翼，精靈遊俠則能攔截飛行敵人。英雄陣亡後經過 **10 秒戰局時間**會在最後一道城門滿血復活，再趕回防區。點左上角的英雄血條可把鏡頭移到英雄身上，復活前則會帶你看城門。
+
+普通攻擊與受傷都會累積絕招能量。蓄滿後，等敵人進入範圍，點右下角的技能鍵或按 **R** 施放。也可以把絕招留給下一批敵人或首領。觀看 AI 時由 AI 決定出招時機。四張 900 × 900 選角立繪由 ImageGen 生成，戰場角色與動作使用 Three.js 製作。[角色圖與生成提示](assets/heroes/README.md)
 
 ## 六種防塔
 
@@ -68,6 +70,7 @@
 | 操作 | 功能 |
 | --- | --- |
 | 1～6 | 選塔 |
+| R | 施放目前英雄的絕招 |
 | T | 切換所選遠程塔的瞄準優先順序 |
 | U / X | 升級／出售所選的塔，出售須確認兩次 |
 | H / Esc | 開啟戰場指南／關閉目前選單 |
@@ -92,7 +95,9 @@
 
 ## English
 
-Swipe through the four hero cards, choose **Normal** or **Hard**, then click **Take command**. Classic mode lets you play with towers alone. Click flags to build and walkable ground to rally your hero. The Vanguard holds three ground troops in place, the Mage deals area damage to ground troops, and the Elf Ranger shoots ground and airborne targets. The Duelist alternates her twin blades, dealing 16, 16 and then 36 damage with a crossing cut. Fallen heroes return at full health at the final gate after 10 active seconds.
+Swipe through the four hero cards, choose **Normal** or **Hard**, then click **Take command**. Classic mode lets you play with towers alone. Click flags to build. Your hero heads to the front at deployment. Click walkable ground to set a new rally point. Your hero pursues nearby enemies, returns to the rally point when the area clears, and revives at the final gate after 10 active seconds. Tap the hero's health bar to find them, or to see the gate while they await revival. Press **F** to resume following the battle.
+
+Attacking and taking damage build charge. When a suitable enemy is in reach, press **R** or tap the ultimate button to spend a full charge. The Vanguard's **Aegis Break** slows nearby ground troops and protects the knight. The Mage's **Starfall** hits a cluster of ground enemies. The Elf Ranger's **Gale Volley** can strike up to five ground or airborne foes. The Duelist's **Crimson Waltz** prioritizes a nearby boss for three cuts. In spectator mode the AI also uses these abilities.
 
 Three stages are paced around 90 seconds each. Hold the beacon through the first army and defeat the two bosses before they physically reach the final gate. Each boss follows its vanguard and a pair of knights with a drummer. Defeating a boss immediately withdraws the remaining escorts. The mid boss leads into preparation. Defeating the final boss wins the game.
 

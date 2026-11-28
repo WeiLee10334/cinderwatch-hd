@@ -215,7 +215,7 @@ function boot() {
   document.addEventListener('visibilitychange', () => { updateSceneAudio(0); UI.dropTouches(); if (!document.hidden) { _last = performance.now(); UI.keepAwake(); } });
   window.addEventListener('blur', () => UI.dropTouches());
   for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => setTimeout(resizeRenderer, 60));
-  window.__cw = { G, R, CAM, UI, LT, FX, AI, PX, MON, step, setPhase, spawnMonster, hitMonster, selectHero, commandHero, commandHeroScreen, skipPreparation, MAT,
+  window.__cw = { G, R, CAM, UI, LT, FX, AI, PX, MON, step, setPhase, spawnMonster, hitMonster, selectHero, commandHero, commandHeroScreen, castHeroUltimate, isHeroUltimateReady, skipPreparation, MAT,
     tick(dt, render) {
       R.frameDt = dt;
       if (!UI.intro) advanceMatch(dt, step);

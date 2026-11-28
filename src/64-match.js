@@ -15,7 +15,6 @@ function scheduleMatchStage(stage) {
   G.spawning = G.queue.length > 0; G.nextIn = 0; G.waveT = 0; G.k = stage;
   G.waveKills = 0; G.waveLeaks = 0; G.bossWave = false; G.bossAlive = false; G.bossDown = false;
   M.nextPreview = G.spawning ? MON[G.queue[0].type].name : '';
-  UI.banner('Stage ' + stage, 2.5, false);
   sfx('horn', G.B.cave.x, G.B.cave.z, 1.1);
 }
 
@@ -56,7 +55,6 @@ function clearMatchStage() {
     M.attackBonus = 0; M.shield = 0;
     grantStageReward();
     G.spawning = false; G.bossWave = false; G.bossAlive = false;
-    UI.banner('Fortify the pass', 2.5, false);
   }
 }
 
@@ -72,7 +70,6 @@ function beginOpeningPreparation() {
   if (!M || M.state !== 'deployment' || G.phase !== 'play' || UI.intro) return false;
   M.state = 'prep'; M.prep = OPENING_PREP_SECONDS;
   grantStageReward();
-  UI.banner('Fortify the pass', 2.5, false);
   return true;
 }
 
@@ -142,7 +139,6 @@ function updateWaves() {
     const mob = spawnMonster(e.type, { hpMul: e.hpMul, spdMul: e.spdMul, s: e.s });
     if (e.boss) {
       M.boss = e.boss; M.bossEntity = mob; G.bossWave = true;
-      UI.banner((e.boss === 'mid' ? 'Mid boss: ' : 'Final boss: ') + mob.def.name, 3.2, true);
       sfx('hornBoss', G.B.cave.x, G.B.cave.z, 1.1, e.boss === 'final' ? 1 : 0);
     }
   }

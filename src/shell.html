@@ -18,6 +18,16 @@ html,body{position:fixed;left:0;top:0;right:0;bottom:0;margin:0;width:100%;heigh
 body{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
 #hud{pointer-events:none}
+#hero-ultimate{--accent:#f3c878;--charge:0%;box-sizing:border-box;position:absolute;display:flex;align-items:center;gap:8px;width:151px;height:44px;overflow:hidden;padding:4px 9px 6px;border:1px solid #75654e;border-radius:4px;background:rgba(15,18,24,.94);color:#efe6d6;cursor:pointer;touch-action:manipulation;text-align:left;font:600 14px/1.15 system-ui,"Microsoft JhengHei",sans-serif}
+#hero-ultimate[hidden]{display:none}
+#hero-ultimate .skill-mark{display:grid;place-items:center;flex:0 0 25px;height:25px;border:1px solid #746958;border-radius:4px;color:var(--accent);font-weight:700}
+#hero-ultimate .skill-name,#hero-ultimate .skill-state{display:block;white-space:nowrap}
+#hero-ultimate .skill-state{margin-top:2px;font-size:11px;font-weight:500;color:#ccc2b1}
+#hero-ultimate::after{content:"";position:absolute;inset:auto 4px 2px;height:2px;background:linear-gradient(to right,var(--accent) var(--charge),#34343a var(--charge))}
+#hero-ultimate[data-ready=true]{border-color:var(--accent);background:#2c2723}
+#hero-ultimate[data-ready=true] .skill-state{color:var(--accent);font-weight:700}
+#hero-ultimate[aria-disabled=true]{cursor:default}
+#hero-ultimate:focus-visible{outline:2px solid #fff2c9;outline-offset:2px}
 #load{position:fixed;left:0;top:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;color:#e8b04a;font:600 20px/1.5 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;pointer-events:none}
 #load small{color:#a79e8a;font-weight:400;font-size:13px;letter-spacing:.02em}
 #safe{position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
@@ -50,6 +60,7 @@ html:has(#deployment[open]),body:has(#deployment[open]){touch-action:pan-x pan-y
 #deployment .roster-nav button{width:44px;height:38px;padding:0;font:24px/1 system-ui}
 .roster-nav output{min-width:4em;text-align:center;font-variant-numeric:tabular-nums;color:#e7c89a}
 #deployment .hero-details{min-height:1.5em;margin:7px 0;color:#dfd4bf}
+#deployment .hero-move{margin:4px 0;color:#f1ce8c;font-size:14px}
 .difficulty-block{margin-top:12px;padding-top:10px;border-top:1px solid #514636}
 .difficulty-options{gap:3px}
 #deployment .difficulty-options button{padding:5px 13px;min-height:36px}
@@ -64,6 +75,7 @@ html:has(#deployment[open]),body:has(#deployment[open]){touch-action:pan-x pan-y
 <body>
 <canvas id="gl"></canvas>
 <canvas id="hud"></canvas>
+<button type="button" id="hero-ultimate" aria-keyshortcuts="R" hidden><span class="skill-mark" aria-hidden="true">R</span><span><span class="skill-name"></span><span class="skill-state"></span></span></button>
 <div id="safe"></div>
 <div id="load">Cinderwatch<br><small>Lighting the beacon</small></div>
 <dialog id="deployment" aria-labelledby="deployment-title">
@@ -79,6 +91,7 @@ html:has(#deployment[open]),body:has(#deployment[open]){touch-action:pan-x pan-y
     </div>
     <div class="roster-nav"><button type="button" data-action="prev" data-aria="Previous hero">‹</button><output aria-live="off">1 / 4</output><button type="button" data-action="next" data-aria="Next hero">›</button></div>
     <p class="hero-details" aria-live="polite"></p>
+    <p class="hero-move"></p>
   </section>
   <section class="difficulty-block" aria-labelledby="difficulty-heading">
     <div class="roster-heading"><h2 id="difficulty-heading" data-copy="Difficulty"></h2><div class="difficulty-options"><button type="button" data-difficulty="normal" aria-pressed="true" data-copy="Normal"></button><button type="button" data-difficulty="hard" aria-pressed="false" data-copy="Hard"></button></div></div>

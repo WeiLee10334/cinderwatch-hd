@@ -353,8 +353,8 @@ const SPEC = {
   ogre: { hip: .43, pelvisH: .08, torsoH: .5, shX: .3, shY: .43, uArm: .25, lArm: .3, hipX: .12, uLeg: .21, lLeg: .21, stride: .5, lean: .1, stoop: .14, eyeX: .055, eyeY: .125, eyeZ: .15, top: 1.2 },
 };
 const RIGOUT = { headM: _M[3], handR: new THREE.Vector3(), handL: new THREE.Vector3(), tip: new THREE.Vector3(), torch: new THREE.Vector3() };
-function rigHuman(kit, sp, e) {
-  const s = e.scale || 1, mv = e.mv, ph = e.ph, fl = e.flash || 0, tint = e.tint || null, fz = e.flinch || 0;
+function rigHuman(kit, sp, e, pose = null) {
+  const s = (e.scale || 1) * (pose ? pose.scale : 1), mv = e.mv, ph = e.ph, fl = e.flash || 0, tint = e.tint || null, fz = e.flinch || 0;
   const sw = Math.sin(ph) * sp.stride * mv, cw = Math.cos(ph);
   let twist = Math.sin(ph) * .12 * mv, lean = sp.lean * mv + sp.stoop, lunge = 0, dip = 0;
   let shR = .25 * sw - .15, elR = -.35, bladeA = .55, shL = -.7 * sw - .1, elL = -.3, rzR = -.1, rzL = .1;
@@ -390,10 +390,15 @@ function rigHuman(kit, sp, e) {
   }
   // Drop onto the supporting foot, then counter-roll the shoulders. Heavies
   // carry their centre of mass farther across each planted leg.
+  if (pose) {
+    shR += pose.shR; shL += pose.shL; elR += pose.elR; elL += pose.elL;
+    rzR += pose.rzR; rzL += pose.rzL; bladeA += pose.blade; offhandAngle += pose.offhand;
+    twist += pose.twist; dip += pose.dip; lean += pose.lean; lunge += pose.lunge;
+  }
   const transfer = Math.sin(ph - .35) * mv, weight = e.heavy ? .075 : .032;
   const bob = -sp.uLeg * (1 - Math.cos(sw)) - dip - Math.pow(Math.abs(cw), 5) * weight * .45 * mv;
   const breath = Math.sin(SH.uTime.value * (e.heavy ? 2.0 : 2.6) + (e.lseed || 0)) * .012;
-  const M0 = xf(_M[0], null, e.x, e.y, e.z, 0, e.yaw, 0, s, s, s);
+  const M0 = xf(_M[0], null, e.x, e.y + (pose ? pose.lift : 0), e.z, 0, e.yaw + (pose ? pose.turn : 0), 0, s, s, s);
   const M1 = xf(_M[1], M0, transfer * weight * .47, sp.hip + bob, lunge - fz * .06, lean * .4 - fz * .18, -twist * .32, -transfer * weight);
   kit.pelvis.put(M1, fl, tint);
   const M2 = xf(_M[2], M1, 0, sp.pelvisH, 0, lean * .6 - fz * .4 + breath, twist, transfer * weight * 1.45);
@@ -410,7 +415,10 @@ function rigHuman(kit, sp, e) {
   if (e.offhand) e.offhand.put(xf(_M[9], M5, 0, -sp.lArm, 0, offhandAngle - psiL, PI, 0), fl);
   if (e.shield) { const M9 = xf(_M[9], M5, .04, -sp.lArm * .6, .06, -psiL + .05, .25, 0); e.shield.put(M9, fl, e.shieldTint || null); }
   if (e.torch) { const M9 = xf(_M[9], M5, 0, -sp.lArm, 0, .25 - psiL, 0, 0); I.torch.put(M9, 0, null); RIGOUT.torch.set(0, .46, 0).applyMatrix4(M9); }
-  if (e.bow) { const M9 = xf(_M[9], M5, 0, -sp.lArm, 0, HPI + .0, 0, 0); I.bow.put(M9, fl, null); }
+  if (e.bow) {
+    const bow = xf(_M[9], M5, 0, -sp.lArm, 0, HPI + (pose ? pose.bowPitch : 0), 0, pose ? pose.bowRoll : 0);
+    (kit.bow || I.bow).put(bow, fl, null);
+  }
   if (e.helm) I.helm.put(M3, fl, null);
   if (e.plate) I.plate.put(M2, fl, null);
   if (e.hood) I.hood.put(M3, fl, null); if (e.robe) I.robe.put(M2, fl, null); if (e.drum) I.drum.put(M2, fl, null); if (e.standard) I.standard.put(M2, 0, null);

@@ -17,13 +17,47 @@ const UI = (() => {
   U.ping = (x, y, z, byPlayer) => { fxTimed(4, x, y + .12, z, 5, 5, byPlayer ? 1.0 : 1.5, byPlayer ? 1.4 : 1.1, byPlayer ? 1.8 : .5, .7, .55, { ground: true }); };
   U.closeMenu = () => { U.menu = null; U.armed = null; };
   const heroChoices = {
-    vanguard: { name: 'Vanguard', info: '260 HP · Blocks up to three ground enemies in melee.' },
-    mage: { name: 'Mage', info: '104 HP · Blasts groups of ground enemies from range.' },
-    ranger: { name: 'Elf ranger', info: '136 HP · Shoots ground and flying enemies from long range.' },
-    duelist: { name: 'Duelist', info: '158 HP · Alternates blades. Every third hit lands a heavy crossing cut.' },
+    vanguard: { name: 'Vanguard', info: '260 HP · Blocks up to three ground enemies in melee.', move:'Slam and slow nearby foes. Briefly take less damage.', mark:'✥', accent:'#eebd6e' },
+    mage: { name: 'Mage', info: '104 HP · Blasts groups of ground enemies from range.', move:'Call down a star on a cluster of ground enemies.', mark:'✦', accent:'#79e3df' },
+    ranger: { name: 'Elf ranger', info: '136 HP · Shoots ground and flying enemies from long range.', move:'Loose arrows at up to five ground or flying enemies.', mark:'➶', accent:'#a8dc87' },
+    duelist: { name: 'Duelist', info: '158 HP · Alternates blades. Every third hit lands a heavy crossing cut.', move:'Strike three times at close range, prioritizing bosses.', mark:'⚔', accent:'#efa0bb' },
     none: { info: 'Defend with towers alone.' },
   };
   const heroOrder = ['vanguard', 'mage', 'ranger', 'duelist'];
+  let skillButton, skillMark, skillName, skillState, noTargetUntil = 0;
+  function moveDescription(kind) {
+    return I18N.tr(HERO_CLASSES[kind].ultimate) + ' · ' + I18N.tr(heroChoices[kind].move);
+  }
+  function focusHero() {
+    const hero = G.hero;
+    if (!hero || U.intro || U.guide || matchEnded()) return;
+    const point = hero.dead ? pathAt(G.B, G.B.L - 2.25, {}) : hero;
+    camGrab(); CAM.za = null;
+    CAM.mx = clamp(point.x, -17, 17); CAM.mz = clamp(point.z, -17, 17);
+    sfx('uiClick', point.x, point.z, .6);
+  }
+  function useUltimate() {
+    if (!U.manual || !isHeroUltimateReady()) return;
+    if (castHeroUltimate()) { noTargetUntil = 0; buzz(20); }
+    else { noTargetUntil = performance.now() + 1100; sfx('uiDeny', CAM.x, CAM.z, .35); }
+  }
+  function showUltimate(hero, preparing, right, bottom) {
+    const def = heroChoices[hero.kind], charge = Math.floor(hero.charge);
+    const ready = U.manual && isHeroUltimateReady();
+    const name = I18N.tr(HERO_CLASSES[hero.kind].ultimate);
+    const state = hero.dead ? I18N.tr('Returns in ' + Math.ceil(hero.respawn) + 's') : G.paused ? I18N.tr('Paused')
+      : preparing ? I18N.tr('Prepare') : !U.manual ? 'AI · ' + charge + '%' : ready
+        ? I18N.tr(performance.now() < noTargetUntil ? 'No target in range' : 'Cast now') : I18N.tr('Charge') + ' ' + charge + '%';
+    const key = [name, state, charge, ready, U.touch, right, bottom].join('|');
+    skillButton.hidden = false;
+    if (key === skillButton.dataset.view) return;
+    skillButton.dataset.view = key;
+    skillButton.dataset.ready = String(ready); skillButton.setAttribute('aria-disabled', String(!ready));
+    skillButton.setAttribute('aria-label', name + ' · ' + state);
+    skillButton.style.right = right + 'px'; skillButton.style.bottom = bottom + 'px';
+    skillButton.style.setProperty('--charge', charge + '%'); skillButton.style.setProperty('--accent', def.accent);
+    skillMark.textContent = U.touch ? def.mark : 'R'; skillName.textContent = name; skillState.textContent = state;
+  }
   let deploymentDialog, deck, selectedHero = 'vanguard', lastHero = 'vanguard', selectedDifficulty = 'normal';
   let manualScroll = false, drag = null, touchSlide = null, pendingSwipe = null, ignoreClickUntil = 0, settleTimer;
   function deckCard(kind) { return deck.querySelector('[data-hero="' + kind + '"]'); }
@@ -116,6 +150,7 @@ const UI = (() => {
     new ResizeObserver(() => { if (U.intro && deploymentDialog.open) arrangeDeck(); }).observe(deck);
   }
   U.openDeployment = () => {
+    skillButton.hidden = true;
     if (!deploymentDialog) {
       if (Object.hasOwn(heroChoices, HASH.hero)) selectedHero = HASH.hero;
       selectedDifficulty = G.match?.difficulty === 'hard' ? 'hard' : 'normal';
@@ -153,8 +188,11 @@ const UI = (() => {
     for (const button of deploymentDialog.querySelectorAll('[data-difficulty]')) button.setAttribute('aria-pressed', String(button.dataset.difficulty === selectedDifficulty));
     deploymentDialog.querySelector('[data-action="language"]').textContent = I18N.lang === 'zh' ? 'English' : '繁體中文';
     deploymentDialog.querySelector('.hero-details').textContent = I18N.tr(heroChoices[selectedHero].info);
+    const move = deploymentDialog.querySelector('.hero-move');
+    move.hidden = selectedHero === 'none';
+    move.textContent = move.hidden ? '' : moveDescription(selectedHero);
     deploymentDialog.querySelector('.difficulty-copy').textContent = I18N.tr(selectedDifficulty === 'hard' ? '235 gold · 16 beacon health · stronger enemies' : '300 gold · 24 beacon health');
-    deploymentDialog.querySelector('.briefing').textContent = I18N.tr(selectedHero === 'none' ? 'Tap a pad to build. Repel three assaults and defeat both bosses.' : 'Tap a pad to build. Tap open ground to move your hero, who attacks automatically.');
+    deploymentDialog.querySelector('.briefing').textContent = I18N.tr(selectedHero === 'none' ? 'Tap a pad to build. Repel three assaults and defeat both bosses.' : 'Tap a flag to build or open ground to post your hero. Heroes pursue nearby enemies and return.');
   }
   U.startDeployment = manual => {
     if (!U.intro) return;
@@ -184,6 +222,11 @@ const UI = (() => {
 
   function initUI() {
     document.documentElement.lang = I18N.lang === 'zh' ? 'zh-Hant' : 'en';
+    skillButton = document.getElementById('hero-ultimate');
+    skillMark = skillButton.querySelector('.skill-mark'); skillName = skillButton.querySelector('.skill-name'); skillState = skillButton.querySelector('.skill-state');
+    // The map listens on window and document. Keep native skill taps off the map.
+    for (const type of ['pointerdown','pointerup','touchstart','touchend','dblclick']) skillButton.addEventListener(type, e => e.stopPropagation());
+    skillButton.addEventListener('click', () => { audioGesture(); U.keepAwake(); useUltimate(); });
     const cv = document.getElementById('hud'); U.ctx = cv.getContext('2d'); U.ctx.imageSmoothingEnabled = false;
     const mk = (seg, col) => {
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array((seg + 1) * 6), 3)); const idx = [];
@@ -241,6 +284,7 @@ const UI = (() => {
     window.addEventListener('blur', () => U.keys.clear());
     window.addEventListener('contextmenu', e => e.preventDefault());
     window.addEventListener('keydown', e => {
+      if (e.target === skillButton && (e.key === 'Enter' || e.key === ' ')) return;
       if (U.intro) {
         if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); cycleHero(e.key === 'ArrowRight' ? 1 : -1); return; }
@@ -272,6 +316,7 @@ const UI = (() => {
       else if ((k === 't' || k === 'T') && U.menu?.tower) { toggleTowerTarget(U.menu.tower); }
       else if (k === 'x' || k === 'X' || k === 'Delete' || k === 'Backspace') { const t = U.menu && U.menu.tower; if (t) { touchInput(); if (U.menu.sellArm) doSell(t); else { U.menu.sellArm = true; sfx('uiHover', t.x, t.z, .8); } } }
       else if (k === 'p' || k === 'P') { togglePause(); }
+      else if ((k === 'r' || k === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) { useUltimate(); e.preventDefault(); }
       else if (k === 'q' || k === 'Q') { toggleQuality(); }
       else if (k === 'l' || k === 'L') { toggleLanguage(); }
       else if (k === 'h' || k === 'H') { openGuide(); }
@@ -483,16 +528,17 @@ const UI = (() => {
       c.fillStyle = b.man ? '#7fb6ea' : (b.f > .5 ? '#d9a13c' : b.f > .25 ? '#e0762c' : '#e04a32'); c.fillRect(x, y, Math.max(pix, Math.round(w * b.f)), h);
       if (b.element && ELEMENTS[b.element]) { c.fillStyle = ELEMENTS[b.element].color; c.fillRect(x - 4 * pix, y - pix, 2 * pix, h + 2 * pix); }
       c.globalAlpha = 1;
-      if (b.boss) text(b.name, p.x, y - LH - 2 * pix, COLR.tx, { align: 'c', outline: COLR.dark });
+      if (b.boss && !G.match) text(b.name, p.x, y - LH - 2 * pix, COLR.tx, { align: 'c', outline: COLR.dark });
     }
     const [iL, iT, iR, iB] = R.safe, Wr = W - iR, Hb = H - iB, tch = U.touch, mouse = U.inside && !tch && !U.panning;
     const over = (x, y, w, h) => mouse && U.mx >= x && U.mx <= x + w && U.my >= y && U.my <= y + h;
-    const stats = [['flame', '' + G.lives, U.hurt > 0 ? COLR.red : COLR.tx], ['coin', '' + Math.floor(U.goldShown), U.deny > 0 ? COLR.red : (U.goldBump > 0 ? '#ffe2a0' : COLR.tx)], ['skull', '' + G.slain, U.slainBump > .5 ? '#ffffff' : COLR.tx]];
     const match = G.match, preparing = match?.state === 'prep', hero = G.hero;
+    const stats = [['flame', '' + G.lives, U.hurt > 0 ? COLR.red : COLR.tx], ['coin', '' + Math.floor(U.goldShown), U.deny > 0 ? COLR.red : (U.goldBump > 0 ? '#ffe2a0' : COLR.tx)], ['skull', '' + G.slain, U.slainBump > .5 ? '#ffffff' : COLR.tx]];
+    if (match) stats.push(['banner', Math.min(STAGE_COUNT, Math.max(1, match.stage + (preparing ? 1 : 0))) + '/' + STAGE_COUNT, COLR.amber]);
     const heroState = hero && (hero.dead ? 'Returns in ' + Math.max(0, Math.ceil(hero.respawn)) + 's' : 'HP ' + Math.ceil(hero.hp) + '/' + hero.maxHp);
     const heroLine = hero ? I18N.tr(heroChoices[hero.kind].name) + ' · ' + I18N.tr(heroState) : '';
     const bonus = match?.shield > 0 ? 'Ward ' + match.shield : match?.attackBonus > 0 ? 'Tower power +' + match.attackBonus + '%' : '';
-    let wS = pad; for (const st of stats) wS += PX.iconSize(st[0])[0] * s + 2 * s + Math.max(tw(st[1]), tw('000')) + 6 * s; wS += pad - 6 * s;
+    let wS = pad; for (const st of stats) wS += PX.iconSize(st[0])[0] * s + 2 * s + tw(st[1]) + 4 * s; wS += pad - 4 * s;
     wS = Math.max(wS, tw(heroLine) + 2 * pad, tw(bonus) + 2 * pad);
     const statH = 10 * s + pad * 2 - 2 * s, hS = statH + (hero ? LH + 4 * s : 0) + (bonus ? LH + s : 0), x0 = 5 * s + iL, y0 = 5 * s + iT + U.insetTop;
     plate(x0, y0, wS, hS, U.hurt > 0 ? { bd: COLR.red } : {});
@@ -500,65 +546,67 @@ const UI = (() => {
     for (const st of stats) {
       const [iw, ih] = PX.iconSize(st[0]); const iy = y0 + Math.round((statH - ih * s) / 2);
       PX.icon(c, st[0], x, iy, s, st[0] === 'flame' ? .55 + .45 * (G.lives / G.maxLives) : 1); if (st[0] === 'coin') { goldPos.x = x + iw * s / 2; goldPos.y = iy + ih * s / 2; }
-      x += iw * s + 2 * s; text(st[1], x, y0 + Math.round((statH - LH) / 2) + s, st[2]); x += Math.max(tw(st[1]), tw('000')) + 6 * s;
+      x += iw * s + 2 * s; text(st[1], x, y0 + Math.round((statH - LH) / 2) + s, st[2]); x += tw(st[1]) + 4 * s;
     }
+    U.hud.length = 0; U.hudHot = false;
     if (hero) {
-      text(heroLine, x0 + pad, y0 + statH, hero.dead ? COLR.ember : COLR.tx);
+      const rect = {id:'focus-hero', x:x0, y:y0 + statH, w:wS, h:LH + 4 * s, fn:focusHero, hud:true};
+      U.hud.push(rect);
+      const hovering = over(rect.x, rect.y, rect.w, rect.h);
+      if (hovering) U.hudHot = true;
+      text(heroLine, x0 + pad, y0 + statH, hero.dead ? COLR.ember : hovering ? COLR.amber : COLR.tx);
       c.fillStyle = '#343633'; c.fillRect(x0 + pad, y0 + statH + LH, wS - 2 * pad, 2 * s);
       c.fillStyle = COLR.ok; c.fillRect(x0 + pad, y0 + statH + LH, Math.round((wS - 2 * pad) * sat(hero.hp / hero.maxHp)), 2 * s);
     }
     if (bonus) text(bonus, x0 + pad, y0 + hS - LH - 2 * s, COLR.cold);
-    let wn = 'Wave ' + Math.max(1, waveNumber()), sub, detail = '', frac = -1;
-    const callable = preparing || (!match && G.phase === 'play' && !G.spawning && !G.bossWave && G.nextIn > .4);
-    if (match) {
-      wn = 'Stage ' + match.stage + '/3 · ' + (match.difficulty === 'hard' ? 'Hard' : 'Normal');
-      if (preparing) {
-        wn = 'Build for stage ' + (match.stage + 1) + ' · ' + Math.max(0, Math.ceil(match.prep - 1e-9)) + 's';
-        const rewardName = {gold:'Gold', repair:'Beacon health', power:'Tower power', ward:'Beacon ward'};
-        const reward = match.reward;
-        sub = reward ? I18N.tr('Reward') + ' · ' + I18N.tr(rewardName[reward.kind]) + ' +' + reward.amount + (reward.kind === 'power' ? '%' : '') : 'Fortify the pass';
-        detail = match.stage === 0 ? 'Start first assault' : 'Start next stage';
-        frac = 1 - match.prep / (match.stage === 0 ? OPENING_PREP_SECONDS : PREP_SECONDS);
-      } else if (matchEnded()) sub = match.state === 'victory' ? 'Victory' : 'Defeat';
-      else {
-        const alive = G.mons.reduce((n, m) => n + (!m.dead && m.hp > 0 ? 1 : 0), 0);
-        const boss = match.bossEntity;
-        if (boss && boss.hp > 0 && !boss.dead) {
-          frac = sat(boss.hp / boss.maxHp);
-          sub = I18N.tr(boss.def.name) + ' · ' + Math.ceil(frac * 100) + '%';
-          const escorts = Math.max(0, alive - 1);
-          detail = (boss.guardedBy ? 'Drum guard' : 'Defeat the boss') + ' · ' + escorts + (escorts === 1 ? ' escort' : ' escorts');
-        } else {
-          sub = match.stage === 1 ? 'Repel the first assault' : 'Stop the vanguard';
-          detail = 'On road ' + alive + ' · Inbound ' + G.queue.length;
-        }
-      }
-    } else if (G.phase === 'play') {
-      if (!G.spawning && !G.bossWave && G.nextIn > 0) {
-        sub = callable && (tch || over(U.waveRect?.x ?? -1, U.waveRect?.y ?? -1, U.waveRect?.w ?? 0, U.waveRect?.h ?? 0)) ? (tch ? 'Tap to call · +' : 'Call now · +') + Math.round(G.nextIn * 3) : 'Next wave in ' + Math.ceil(G.nextIn);
-        frac = 1 - G.nextIn / 6.5;
-      } else sub = (G.mons.length + G.queue.length) + ' on the road';
-    } else sub = G.phase === 'defeat' ? 'The fire has died' : G.phase === 'clear' ? 'Boss defeated' : 'A new pass awaits';
-    const bw = PX.iconSize('banner')[0] * s;
-    const wW = Math.max(bw + 3 * s + tw(wn), tw(sub), tw(detail), match ? 0 : tw('Tap to call · +00')) + pad * 2 + 4 * s;
-    const hC = LH * 2 + pad * 2 + s, hW = hC + (detail ? LH + s : 0);
     const you = U.playerActive(), compact = R.cssW < 600;
     const ct = compact ? (you ? 'Manual' : 'AI') : (you ? 'You command' : 'AI commander');
     const cs = compact ? (you ? 'Watch AI' : 'Play') : tch ? (you ? 'Tap for the AI' : 'Tap a pad to play') : (you ? 'Click here for the AI' : 'Click a pad to take over');
-    const ic = you ? 'hand' : 'helm', icw = PX.iconSize(ic)[0] * s, cW = Math.max(icw + 3 * s + tw(ct), tw(cs)) + pad * 2 + 2 * s, xc = Wr - cW - 5 * s, g3 = 3 * s;
-    const xw = Math.round(W / 2 - wW / 2);
-    let yc = y0, yw = y0;
-    if (xc < x0 + wS + g3) yc = y0 + hS + g3;
-    if (xw < x0 + wS + g3 || (yc === y0 && xw + wW > xc - g3) || yc !== y0) yw = Math.max(y0 + hS, yc + (yc === y0 || xw + wW > xc - g3 ? hC : 0)) + g3;
-    const topH = Math.max(y0 + hS, yc + hC, yw + hW) - y0; R.hudTop = y0 + topH;
-    U.hud.length = 0; U.hudHot = false;
-    const hotW = callable && over(xw, yw, wW, hW); U.waveRect = callable ? { id: 'wave', x: xw, y: yw, w: wW, h: hW, hot: hotW, fn: callWave, hud: true } : null; if (callable) U.hud.push(U.waveRect); if (hotW) U.hudHot = true;
-    plate(xw, yw, wW, hW, hotW ? { bd: COLR.bdHi, bg: COLR.bg2 } : callable && tch ? { bd: '#8a6a3a' } : {});
-    const tx0 = Math.round(W / 2 - (bw + 3 * s + tw(wn)) / 2);
-    PX.icon(c, 'banner', tx0, yw + pad - s, s); text(wn, tx0 + bw + 3 * s, yw + pad, COLR.amber);
-    text(sub, W / 2, yw + pad + LH + s, preparing ? COLR.amber : COLR.tx, { align: 'c' });
-    if (detail) text(detail, W / 2, yw + pad + 2 * (LH + s), preparing ? COLR.ok : COLR.dim, {align:'c'});
-    if (frac >= 0) { c.fillStyle = '#2a2620'; c.fillRect(xw + 3 * s, yw + hW - 3 * s, wW - 6 * s, s); c.fillStyle = COLR.amber; c.fillRect(xw + 3 * s, yw + hW - 3 * s, Math.round((wW - 6 * s) * sat(frac)), s); }
+    const ic = you ? 'hand' : 'helm', icw = PX.iconSize(ic)[0] * s, cW = Math.max(icw + 3 * s + tw(ct), tw(cs)) + pad * 2 + 2 * s;
+    const xc = Wr - cW - 5 * s, g3 = 3 * s, hC = LH * 2 + pad * 2 + s;
+    const yc = xc < x0 + wS + g3 ? y0 + hS + g3 : y0;
+    let topH = Math.max(y0 + hS, yc + hC) - y0;
+    let heading = '', subtitle = '', fraction = -1, callable = false;
+    const boss = match?.state === 'combat' ? match.bossEntity : null;
+    if (preparing) {
+      const label = {gold:'Gold', repair:'Beacon health', power:'Tower power', ward:'Beacon ward'};
+      const reward = match.reward;
+      heading = reward ? I18N.tr(label[reward.kind]) + ' +' + reward.amount + (reward.kind === 'power' ? '%' : '') : I18N.tr('Fortify the pass');
+      subtitle = I18N.tr('Start assault') + ' · ' + I18N.tr(Math.max(0, Math.ceil(match.prep - 1e-9)) + 's');
+      callable = !G.paused;
+    } else if (boss && !boss.dead && boss.hp > 0) {
+      fraction = sat(boss.hp / boss.maxHp);
+      heading = I18N.tr(boss.def.name) + '  ' + Math.ceil(fraction * 100) + '%';
+    } else if (!match) {
+      heading = 'Wave ' + Math.max(1, waveNumber());
+      if (G.phase === 'play') {
+        callable = !G.spawning && !G.bossWave && G.nextIn > .4;
+        subtitle = callable ? (tch ? 'Tap to call · +' : 'Call now · +') + Math.round(G.nextIn * 3) : (G.mons.length + G.queue.length) + ' on the road';
+      } else subtitle = G.phase === 'defeat' ? 'The fire has died' : G.phase === 'clear' ? 'Boss defeated' : 'A new pass awaits';
+    }
+    U.waveRect = null;
+    if (heading) {
+      const w = Math.max(tw(heading), tw(subtitle)) + 2 * pad + (fraction >= 0 ? 4 * s : 0);
+      const h = (subtitle ? LH * 2 + s : LH + 3 * s) + 2 * pad;
+      const xPanel = Math.round((iL + Wr - w) / 2);
+      const fits = xPanel >= x0 + wS + g3 && xPanel + w <= xc - g3 && yc === y0;
+      const y = fits ? y0 : y0 + topH + g3;
+      const hovered = callable && over(xPanel, y, w, h);
+      if (callable) {
+        U.waveRect = {id:'wave', x:xPanel, y, w, h, fn:callWave, hud:true};
+        U.hud.push(U.waveRect); if (hovered) U.hudHot = true;
+      }
+      plate(xPanel, y, w, h, {bd:fraction >= 0 ? '#a3584e' : hovered ? COLR.bdHi : COLR.bd, passthrough:!callable});
+      const middle = xPanel + w / 2;
+      text(heading, middle, y + pad - s, fraction >= 0 ? '#ffceba' : COLR.amber, {align:'c'});
+      if (subtitle) text(subtitle, middle, y + pad + LH, callable ? COLR.ok : COLR.dim, {align:'c'});
+      if (fraction >= 0) {
+        c.fillStyle = '#482a29'; c.fillRect(xPanel + pad, y + h - 4 * s, w - 2 * pad, 2 * s);
+        c.fillStyle = '#e86d51'; c.fillRect(xPanel + pad, y + h - 4 * s, Math.round((w - 2 * pad) * fraction), 2 * s);
+      }
+      topH = Math.max(topH, y + h - y0);
+    }
+    R.hudTop = y0 + topH;
     const hotC = over(xc, yc, cW, hC); U.cmdRect = { id: 'cmd', x: xc, y: yc, w: cW, h: hC, hot: hotC, fn: toggleCommand, hud: true }; U.hud.push(U.cmdRect); if (hotC) U.hudHot = true;
     plate(xc, yc, cW, hC, hotC ? { bd: COLR.bdHi, bg: COLR.bg2 } : you ? { bd: COLR.bdHi } : {});
     PX.icon(c, ic, xc + pad, yc + pad - s, s); text(ct, xc + pad + icw + 3 * s, yc + pad, you ? COLR.amber : COLR.tx); text(cs, xc + pad, yc + pad + LH + s, COLR.dim);
@@ -607,22 +655,22 @@ const UI = (() => {
       plate(xf2, yf, w, hB, hotF ? { bd: COLR.bdHi, bg: COLR.bg2 } : { bd: '#8a6a3a' }); text(lbl, xf2 + pad, yf + pad - s, COLR.tx);
       U.followRect = { id: 'follow', x: xf2, y: yf, w, h: hB, hot: hotF, fn: () => { camReset(); sfx('uiClick', CAM.x, CAM.z, .6); }, hud: true }; U.hud.push(U.followRect); if (hotF) U.hudHot = true; if (!fits) yUp = yf - g3;
     } else U.followRect = null;
+    // Put the skill just above the right-hand controls, including their wrapped rows.
+    if (hero && !U.menu && !U.guide && !matchEnded() && G.phase === 'play') {
+      const right = Math.round((iR + 5 * s) / dpr), leftEdge = W - (151 + right) * dpr;
+      let bottomEdge = yB - g3;
+      for (const r of U.hud) if (r.y > H / 2 && r.x + r.w > leftEdge - g3) bottomEdge = Math.min(bottomEdge, r.y - g3);
+      showUltimate(hero, preparing, right, Math.ceil((H - bottomEdge) / dpr));
+      yUp = Math.min(yUp, bottomEdge - 44 * dpr - g3);
+    } else skillButton.hidden = true;
     if (tipB && !tch) { const w = tw(tipB.tip) + pad * 2, x = clamp(Math.round(tipB.x - w / 2), 4 * s + iL, Wr - w - 4 * s); plate(x, tipB.y - g3 - hB, w, hB, { bd: COLR.bdHi }); text(tipB.tip, x + pad, tipB.y - g3 - hB + pad - s, COLR.tx); yUp = Math.min(yUp, tipB.y - g3 - hB - g3); }
     const wrap = (str, maxW) => { str = I18N.tr(str); const out = []; let cur2 = ''; const chinese = /[\u2e80-\u9fff]/.test(str); for (const wd of chinese ? [...str] : str.split(' ')) { const t = cur2 ? cur2 + (chinese ? '' : ' ') + wd : wd; if (cur2 && tw(t) > maxW) { out.push(cur2); cur2 = wd; } else cur2 = t; } if (cur2) out.push(cur2); return out; };
     const boxW = Wr - iL - 10 * s;
     if (G.paused) { const k = s + 1, t1 = I18N.tr('Paused'), w = PX.measure(t1) * k + pad * 4, h = PX.LINE * k + pad * 2; plate(Math.round(W / 2 - w / 2), yUp - h, w, h, { bd: COLR.bdHi }); PX.text(c, t1, W / 2, yUp - h + pad, k, COLR.amber, { align: 'c' }); yUp -= h + g3; }
-    if (U.tip && !U.menu) {
+    if (U.tip && !U.menu && !preparing && (!match || !MON[U.tip.type].boss)) {
       const d = MON[U.tip.type], a = sat(Math.min(U.tip.t * 4, (5.2 - U.tip.t) * 2)), head = (d.boss ? 'Boss: ' : 'New: ') + d.name, lines = wrap(d.tip, Math.min(boxW - pad * 2, 46 * 6 * s));
       let w = tw(head); for (const l of lines) w = Math.max(w, tw(l)); w += pad * 2; const h = LH * (lines.length + 1) + pad * 2 - s, x = Math.round((iL + Wr - w) / 2), y = yUp - h;
       c.globalAlpha = a; plate(x, y, w, h, { bd: d.boss ? COLR.ember : '#8a6a3a' }); text(head, x + w / 2, y + pad - s, COLR.amber, { align: 'c' }); lines.forEach((l, k) => text(l, x + w / 2, y + pad - s + (k + 1) * LH, COLR.tx, { align: 'c' })); c.globalAlpha = 1; yUp = y - g3;
-    } else {
-      const first = U.titleT < 16, a = tch ? sat(Math.min(U.titleT - 7.2, first ? 1 : 3 - U.moved, U.manual && !first ? 0 : 1, 62 - U.titleT)) : sat(Math.min(U.titleT - 7.2, 3 - Math.min(U.moved, U.idle > 20 ? U.moved : 0) + (U.titleT < 18 ? 8 : 0)));
-      if (a > .02 && !U.menu && !G.paused) {
-        const parts = (tch ? ['Tap a pad to build', hero ? 'Move your hero on open ground' : 'Pinch or double-tap to zoom', 'Drag to look around'] : ['Click a pad to build', '1-6 pick a tower', hero ? 'Move your hero on open ground' : 'Wheel zooms, drag moves the view', match ? 'H opens the field guide' : 'Space calls the next wave']).map(I18N.tr);
-        let lines = [parts.join(' · ')]; if (tw(lines[0]) + pad * 2 > boxW) { lines = parts.length > 3 ? [parts.slice(0, 2).join(' · '), parts.slice(2).join(' · ')] : parts; if (lines.some(l => tw(l) + pad * 2 > boxW)) lines = parts; }
-        let w = 0; for (const l of lines) w = Math.max(w, tw(l)); w += pad * 2; const h = LH * lines.length + pad * 2 - s, hx = Math.round((iL + Wr - w) / 2), hy = yUp - h;
-        if (w <= boxW) { c.globalAlpha = a; plate(hx, hy, w, h); lines.forEach((l, k) => text(l, hx + w / 2, hy + pad - s + k * LH, COLR.dim, { align: 'c' })); c.globalAlpha = 1; }
-      }
     }
     for (let i = U.coins.length - 1; i >= 0; i--) {
       const q = U.coins[i]; q.t += R.frameDt; const u = sat(q.t / q.T), e = u * u * (3 - 2 * u), a = 1 - e;
@@ -636,7 +684,7 @@ const UI = (() => {
     }
     if (U.msg) {
       const m = U.msg; m.t += R.frameDt; const a = sat(Math.min(m.t * 3, (m.dur - m.t) * 2));
-      if (m.t >= m.dur) U.msg = null; else { const msg = preparing && match.reward && m.text === 'Fortify the pass' ? sub : I18N.tr(m.text); let sc = s + (m.big ? 2 : 1); while (sc > 2 && PX.measure(msg) * sc + pad * 4 > Wr - iL - 6 * s) sc--; const w = PX.measure(msg) * sc + pad * 4, h = PX.LINE * sc + pad * 2; c.globalAlpha = a; const yb = Math.max(Math.round(H * .2), y0 + topH + 4 * s); plate(Math.round(W / 2 - w / 2), yb, w, h, { bd: m.big ? COLR.ember : COLR.bdHi, passthrough: preparing }); PX.text(c, msg, W / 2, yb + pad, sc, m.big ? '#ffd9a8' : COLR.tx, { align: 'c' }); c.globalAlpha = 1; }
+      if (m.t >= m.dur) U.msg = null; else { const msg = I18N.tr(m.text); let sc = s + (m.big ? 2 : 1); while (sc > 2 && PX.measure(msg) * sc + pad * 4 > Wr - iL - 6 * s) sc--; const w = PX.measure(msg) * sc + pad * 4, h = PX.LINE * sc + pad * 2; c.globalAlpha = a; const yb = Math.max(Math.round(H * .2), y0 + topH + 4 * s); plate(Math.round(W / 2 - w / 2), yb, w, h, { bd: m.big ? COLR.ember : COLR.bdHi, passthrough: preparing }); PX.text(c, msg, W / 2, yb + pad, sc, m.big ? '#ffd9a8' : COLR.tx, { align: 'c' }); c.globalAlpha = 1; }
     }
     U.menuRect = null;
     if (U.menu && G.phase === 'play') {
@@ -719,7 +767,7 @@ const UI = (() => {
     }
     if (U.guide && match && match.state !== 'victory' && match.state !== 'defeat') {
       const source = U.guidePage === 0
-        ? ['Heroes and stages', hero ? I18N.tr(heroChoices[hero.kind].name) + ' · ' + I18N.tr(heroChoices[hero.kind].info) : 'Defend with towers alone.', 'Clear the first assault. Defeat the bosses in stages 2 and 3.', 'A boss breach ends the match. A fallen boss sends its escorts into retreat.', ...(hero ? ['Tap open ground to move your hero. Heroes attack automatically and return 10s after falling.'] : []), 'Build for 10s at the start and 15s between stages. Tap the prep panel to attack early.', 'All three preparations grant different rewards. Tower power and beacon ward last one stage.']
+        ? ['Heroes and stages', ...(hero ? [I18N.tr(heroChoices[hero.kind].name) + ' · ' + I18N.tr(heroChoices[hero.kind].info), moveDescription(hero.kind), 'Heroes pursue near their post. Tap their health bar to find them.', 'Hits build charge. When full, tap the skill or press R. Fallen heroes return to the gate after 10s.'] : ['Defend with towers alone.']), 'Clear the first assault. Defeat the bosses in stages 2 and 3.', 'A boss breach ends the match. A fallen boss sends its escorts into retreat.', 'Build for 10s at the start and 15s between stages. Tap the prep panel to attack early.', 'All three preparations grant different rewards. Tower power and beacon ward last one stage.']
         : ['Runes and tactics', 'Drummers within 4.5 units cut direct boss damage by 25%.', 'Use splash on the drummer or a counter rune on the boss.', 'Support targeting picks drummers, then necromancers.', 'Tap a tower to change its rune for free.', 'Wood: poison · Fire: burn', 'Earth: slow · Metal: bonus damage', 'Water: slow · enemy colors show elements', 'Hit the same enemy in order within 3s:', 'Wood > Fire > Earth > Metal > Water > Wood', 'Counters deal 15% more damage:', 'Wood > Earth > Water > Fire > Metal > Wood', 'Bosses resist slowing effects.'];
       const w = Math.min(Wr - iL - 12 * s, 210 * s), closeH = (tch ? 23 : 17) * s;
       let gs = s, lines = [];

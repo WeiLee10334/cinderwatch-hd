@@ -1,10 +1,10 @@
 // Heroes share the combat clock and the monster damage pipeline. Keeping them
 // outside G.men lets barracks replace their own footmen independently.
 const HERO_CLASSES = {
-  vanguard: { hp: 260, damage: 30, range: 1.45, period: 1.08, speed: 4.3, melee: true, color: [2.4,.57,.22] },
-  mage: { hp: 104, damage: 36, range: 6.1, period: 1.82, speed: 4.15, color: [.28,1.85,2.6] },
-  ranger: { hp: 136, damage: 22, range: 7.4, period: .94, speed: 4.9, color: [.52,2.04,.79] },
-  duelist: { hp: 158, damage: 16, finisher: 36, range: 1.32, period: .64, speed: 5.25, melee: true, color: [2.9,.32,1.14] }
+  vanguard: { hp: 260, damage: 30, range: 1.45, period: 1.08, speed: 4.3, roam: 5.2, energy: 11, ultimate: 'Aegis Break', melee: true, color: [2.4,.57,.22] },
+  mage: { hp: 104, damage: 36, range: 6.1, period: 1.82, speed: 4.15, roam: 3.4, energy: 17, ultimate: 'Starfall', color: [.28,1.85,2.6] },
+  ranger: { hp: 136, damage: 22, range: 7.4, period: .94, speed: 4.9, roam: 4, energy: 9, ultimate: 'Gale Volley', color: [.52,2.04,.79] },
+  duelist: { hp: 158, damage: 16, finisher: 36, range: 1.32, period: .64, speed: 5.25, roam: 6, energy: 7, ultimate: 'Crimson Waltz', melee: true, color: [2.9,.32,1.14] }
 };
 
 function heroWalkHeight(B, x, z) {
@@ -125,7 +125,8 @@ function heroRoute(B,hero,x,z) {
 function heroHome(h) {
   const p=pathAt(G.B,G.B.L-2.25,{});
   Object.assign(h,{x:p.x,y:p.y+.045,z:p.z,yaw:Math.atan2(-p.tx,-p.tz),hp:h.maxHp,dead:false,
-    respawn:0,respawnAt:0,route:[],goal:{x:p.x,z:p.z},walking:false,ph:0,mv:0,flash:0,
+    respawn:0,respawnAt:0,route:[],walking:false,ph:0,mv:0,flash:0,intent:'hold',
+    scanIn:0,rejoinIn:0,readyTime:0,guardTime:0,ultAnim:0,ultTarget:null,dance:null,
     flinch:0,atk:-1,cd:.25,target:null,landed:false,foes:0,combo:0,comboTime:0,swing:0});
 }
 function selectHero(kind) {
@@ -133,20 +134,44 @@ function selectHero(kind) {
   if (G.hero) for (const m of G.mons) if (m.foe===G.hero) m.foe=null;
   G.hero=null;
   if (kind!=='none') {
-    const hero=G.hero={kind, maxHp:HERO_CLASSES[kind].hp, rad:.35, scale:1.37, deaths:0};
+    const hero=G.hero={kind, maxHp:HERO_CLASSES[kind].hp, rad:.35, scale:1.37, deaths:0, charge:0};
     heroHome(hero);
+    const bridge=pathNear(G.B,G.B.cross.x,G.B.cross.z,G.B.L/2,G.B.n);
+    // Some bridges sit behind the entire first tower line. Cap the first
+    // post at the forward approach so even a well-defended road sees action.
+    const firstPost=Math.min(bridge.s+1.5,G.B.cave.s+(HERO_CLASSES[kind].melee?7.2:9.2));
+    hero.goal={x:hero.x,z:hero.z};
+    const posts=[0,1.2,-1.2,2.5,-2.5,4].map(offset=>
+      pathAt(G.B,clamp(firstPost+offset,G.B.cave.s+2.8,G.B.L-2.25),{}));
+    // Archers and casters start clear of the marching column when there
+    // is a reachable shoulder. Keep the paved route for the long journey.
+    const hasFlank=!HERO_CLASSES[kind].melee && posts.some(post=>{
+      for (const side of [2.35,-2.35,1.75,-1.75]) {
+        const x=post.x-post.tz*side, z=post.z+post.tx*side;
+        if (!heroClearSegment(G.B,post.x,post.z,x,z)) continue;
+        if (!setHeroPost(hero,post.x,post.z)) return false;
+        hero.goal={x,z}; hero.route.push(hero.goal); return true;
+      }
+      return false;
+    });
+    if (!hasFlank) posts.some(post=>setHeroPost(hero,post.x,post.z));
   }
+  return true;
+}
+function setHeroPost(h,x,z) {
+  const route=heroRoute(G.B,h,x,z);
+  if (!route) return false;
+  h.route=route; h.goal={x,z}; h.walking=true; h.intent='command'; h.target=null; h.atk=-1;
+  h.combo=0; h.comboTime=0; h.scanIn=0; h.rejoinIn=0; h.dance=null;
+  for (const m of G.mons) if (m.foe===h) m.foe=null;
   return true;
 }
 function commandHero(x,z) {
   const h=G.hero;
-  if (!h || h.dead || G.phase!=='play' || UI.guide || UI.intro || G.paused) return false;
-  const route=heroRoute(G.B,h,x,z);
-  if (!route) return false;
-  h.route=route; h.goal={x,z}; h.walking=true; h.target=null; h.atk=-1;
-  h.combo=0; h.comboTime=0;
-  for (const m of G.mons) if (m.foe===h) m.foe=null;
-  return true;
+  return !!h && !h.dead && G.phase==='play' && !heroControlsPaused() && setHeroPost(h,x,z);
+}
+function heroControlsPaused() {
+  return G.paused || UI.guide || UI.intro || (typeof document!=='undefined' && document.hidden);
 }
 function commandHeroScreen(px,py) {
   if (!G.hero || px<0 || py<0 || px>R.dw || py>R.dh) return false;
@@ -167,17 +192,23 @@ function commandHeroScreen(px,py) {
 
 function damageHero(amount) {
   const h=G.hero;
-  if (!h || h.dead || G.phase!=='play' || G.match.state!=='combat' || amount<=0) return;
+  if (!h || h.dead || G.phase!=='play' || G.match.state!=='combat' || amount<=0 || heroControlsPaused()) return;
+  if (h.guardTime>0) amount*=.5;
+  h.charge=Math.min(100,h.charge+Math.min(7,Math.min(h.hp,amount)*.22));
   h.hp=Math.max(0,h.hp-amount); h.flash=1; h.flinch=.7;
   if (h.hp>0) return;
   h.dead=true; h.deaths++; h.respawn=10; h.respawnAt=G.match.elapsed+10;
   h.route=[]; h.walking=false; h.target=null; h.atk=-1; h.combo=0; h.comboTime=0;
+  h.ultAnim=0; h.guardTime=0; h.dance=null;
   for (const m of G.mons) if (m.foe===h) m.foe=null;
   fxDust(h.x,h.y+.2,h.z,6,.8); sfx('footmanDie',h.x,h.z,.8);
 }
-function heroCanHit(h,m) {
+function heroFoeEligible(h,m) {
   if (!m || m.dead || m.hp<=0 || (!m.vis && !m.fly) || m.dying) return false;
-  if (m.fly && h.kind!=='ranger' || m.eth && h.kind!=='mage') return false;
+  return !(m.fly && h.kind!=='ranger' || m.eth && h.kind!=='mage');
+}
+function heroCanHit(h,m) {
+  if (!heroFoeEligible(h,m)) return false;
   const range=HERO_CLASSES[h.kind].range+m.rad;
   return dist2(h.x,h.z,m.x,m.z)<=range*range &&
     (h.kind==='ranger' || Math.abs(h.y-m.y)<(HERO_CLASSES[h.kind].melee?1.25:4.5));
@@ -196,6 +227,7 @@ function engageHero(h) {
 }
 function heroStrike(h,m) {
   const def=HERO_CLASSES[h.kind], dx=m.x-h.x, dz=m.z-h.z, len=Math.hypot(dx,dz)||1;
+  h.charge=Math.min(100,h.charge+def.energy);
   if (h.kind==='ranger') {
     shootArrow(h.x,h.y+1.35,h.z,m,def.damage,null); sfx('bow',h.x,h.z,.7);
   } else if (h.kind==='vanguard') {
@@ -220,20 +252,8 @@ function heroStrike(h,m) {
     }
   }
 }
-function updateHero(dt) {
-  const h=G.hero;
-  if (!h || G.phase!=='play' || UI.guide || UI.intro || G.paused) return;
-  if (h.dead) {
-    h.respawn=Math.max(0,h.respawnAt-G.match.elapsed);
-    if (h.respawn<=1e-8) { heroHome(h); fxTimed(4,h.x,h.y+.07,h.z,2.8,2.8,.6,1.7,2.5,.9,.55,{ground:true}); }
-    return;
-  }
-  const def=HERO_CLASSES[h.kind];
-  h.flash=Math.max(0,h.flash-dt*6); h.flinch=Math.max(0,h.flinch-dt*5);
-  h.cd=Math.max(0,h.cd-dt);
-  h.comboTime=Math.max(0,h.comboTime-dt);
-  if (h.comboTime<1e-8) h.combo=0;
-  let budget=def.speed*dt, moved=0;
+function moveHero(h,dt) {
+  let budget=HERO_CLASSES[h.kind].speed*dt, moved=0;
   while (h.route.length && budget>0) {
     const p=h.route[0], dx=p.x-h.x, dz=p.z-h.z, distance=Math.hypot(dx,dz);
     if (distance<.001) {h.route.shift(); continue;}
@@ -241,22 +261,205 @@ function updateHero(dt) {
     const nextX=h.x+dx*step/distance, nextZ=h.z+dz*step/distance;
     const height=heroWalkHeight(G.B,nextX,nextZ);
     if (!Number.isFinite(height) || Math.abs(height-h.y)>.09+step*.85) {
-      h.route=[]; h.goal={x:h.x,z:h.z}; break;
+      h.route=[]; break;
     }
     h.yaw=angDamp(h.yaw,Math.atan2(dx,dz),15,dt);
     h.x=nextX; h.z=nextZ; h.y=height; moved+=step; budget-=step;
     if (step>=distance) h.route.shift();
   }
   h.walking=h.route.length>0; h.ph+=moved*5; h.mv=damp(h.mv,moved>0?1:0,14,dt);
-  if (G.match.state!=='combat') { h.target=null;h.atk=-1;h.combo=0;h.comboTime=0;return; }
+  if (!h.walking) h.intent='hold';
+}
+
+function atAttackPosition(h,m) {
+  if (!heroCanHit(h,m)) return false;
+  if (!HERO_CLASSES[h.kind].melee || m.def.slip || m.def.ghost) return true;
+  const contact=m.rad+h.rad+(h.kind==='vanguard'?.43:.16);
+  return dist2(h.x,h.z,m.x,m.z)<=contact*contact;
+}
+
+function pursuitRoute(h,m) {
+  const def=HERO_CLASSES[h.kind], dx=h.x-m.x, dz=h.z-m.z, distance=Math.hypot(dx,dz)||1;
+  // Aim for melee contact or a firing position on the near side. Try side
+  // approaches when the direct position is water, a parapet or a tower pad.
+  const stand=def.melee ? Math.max(.24,m.rad+h.rad-.03) : Math.min(distance,def.range*.8);
+  for (const angle of [0,.7,-.7,1.45,-1.45,Math.PI]) {
+    let x=m.x+stand*(dx*Math.cos(angle)-dz*Math.sin(angle))/distance;
+    let z=m.z+stand*(dx*Math.sin(angle)+dz*Math.cos(angle))/distance;
+    const offset=Math.hypot(x-h.goal.x,z-h.goal.z);
+    if (offset>def.roam) {
+      x=h.goal.x+(x-h.goal.x)*def.roam/offset;
+      z=h.goal.z+(z-h.goal.z)*def.roam/offset;
+    }
+    const y=heroWalkHeight(G.B,x,z);
+    if (!Number.isFinite(y) || dist2(x,z,m.x,m.z)>(def.range+m.rad)**2 ||
+        (h.kind!=='ranger' && Math.abs(y-m.y)>(def.melee?1.25:4.5))) continue;
+    const route=heroRoute(G.B,h,x,z);
+    if (route && route.every(p=>dist2(p.x,p.z,h.goal.x,h.goal.z)<=(def.roam+.04)**2)) return route;
+  }
+  return null;
+}
+
+function returnHeroToPost(h) {
+  if (h.intent==='return' || dist2(h.x,h.z,h.goal.x,h.goal.z)<.02**2) return;
+  const route=heroRoute(G.B,h,h.goal.x,h.goal.z);
+  if (route) { h.route=route; h.intent='return'; h.walking=true; }
+}
+
+function chooseHeroTarget(h) {
+  const def=HERO_CLASSES[h.kind];
+  const candidates=G.mons.filter(m=>heroFoeEligible(h,m) &&
+    dist2(h.goal.x,h.goal.z,m.x,m.z)<=(def.roam+def.range+m.rad)**2);
+  const distance=m=>dist2(h.x,h.z,m.x,m.z);
+  candidates.sort((a,b)=>distance(a)-distance(b));
+  for (const m of candidates) {
+    if (!heroCanHit(h,m)) continue;
+    // Keep striking from the edge of the weapon's reach if the enemy is on
+    // the far side of an obstacle, even when no closer contact is walkable.
+    h.target=m;
+    if (atAttackPosition(h,m)) { h.route=[]; h.intent='hold'; }
+    else {
+      const route=pursuitRoute(h,m);
+      h.route=route||[]; h.intent=route?'pursue':'hold';
+    }
+    return;
+  }
+  for (const m of candidates.slice(0,4)) {
+    const route=pursuitRoute(h,m);
+    if (route) { h.target=m; h.route=route; h.intent='pursue'; return; }
+  }
+  h.target=null;
+  if (h.intent==='pursue') { h.route=[]; h.intent='hold'; }
+  returnHeroToPost(h);
+}
+
+function isHeroUltimateReady() {
+  const h=G.hero;
+  return !!h && !h.dead && h.charge>=100 && G.phase==='play' &&
+    G.match?.state==='combat' && !heroControlsPaused();
+}
+
+function ultimateTargets(h) {
+  const radius={vanguard:3.2,mage:7.3,ranger:9,duelist:2.9}[h.kind];
+  const distance=m=>dist2(h.x,h.z,m.x,m.z);
+  const inRange=G.mons.filter(m=>heroFoeEligible(h,m) && distance(m)<=(radius+m.rad)**2 &&
+    (h.kind==='ranger' || Math.abs(h.y-m.y)<(h.kind==='mage'?5:1.8)));
+  if (!inRange.length) return [];
+  inRange.sort((a,b)=>distance(a)-distance(b));
+  if (h.kind==='mage') {
+    const ground=G.mons.filter(m=>heroFoeEligible(h,m));
+    const nearby=(a,b)=>Math.abs(a.y-b.y)<2 && dist2(a.x,a.z,b.x,b.z)<=2.8**2;
+    let center=inRange[0], best=0;
+    for (const m of inRange) {
+      let count=0;
+      for (const other of ground) if (nearby(m,other)) count++;
+      if (count>best) { center=m; best=count; }
+    }
+    return [center,...ground.filter(m=>m!==center && nearby(center,m))
+      .sort((a,b)=>dist2(center.x,center.z,a.x,a.z)-dist2(center.x,center.z,b.x,b.z)).slice(0,5)];
+  }
+  if (h.kind==='duelist') return [inRange.find(m=>m.def.boss)||inRange[0]];
+  if (h.kind==='ranger') {
+    inRange.sort((a,b)=>(b.prog||0)-(a.prog||0));
+    return inRange.slice(0,5);
+  }
+  return inRange.slice(0,6);
+}
+
+function danceCut(h) {
+  const dance=h.dance, m=ultimateTargets(h)[0];
+  if (!m) { h.dance=null; return; }
+  h.ultTarget={x:m.x,y:m.y,z:m.z};
+  h.yaw=Math.atan2(m.x-h.x,m.z-h.z);
+  const cut=dance.cut++;
+  if (cut===2) h.dance=null;
+  else dance.next=.22;
+  heroDuelCutFX(h,m,cut);
+  hitMonster(m,cut===2?56:34,'sword',0,0,null);
+}
+
+function castHeroUltimate(auto=false) {
+  if (!isHeroUltimateReady()) return false;
+  const h=G.hero, targets=ultimateTargets(h);
+  if (!targets.length) return false;
+  const first=targets[0];
+  if (auto && h.readyTime<3.5 && targets.length<3 && h.hp>h.maxHp*.45 &&
+      !targets.some(m=>m.def.boss || m.prog>.85) &&
+      !(h.kind==='duelist' && first.hp>=110)) return false;
+  h.charge=0; h.readyTime=0; h.ultAnim=1; h.ultTarget={x:first.x,y:first.y,z:first.z};
+  h.yaw=Math.atan2(first.x-h.x,first.z-h.z);
+  h.atk=-1; h.cd=Math.max(.48,h.cd);
+  sfx('ult-'+h.kind,h.x,h.z,1);
+  heroUltimateFX(h,targets);
+  if (h.kind==='duelist') {
+    h.dance={cut:0,next:0}; danceCut(h);
+  } else {
+    if (h.kind==='vanguard') h.guardTime=3;
+    for (const m of targets) {
+      if (h.dead || G.phase!=='play' || G.match.state!=='combat') break;
+      if (!heroFoeEligible(h,m)) continue;
+      if (h.kind==='vanguard') {
+        slowMonster(m,.5,1.8);
+        hitMonster(m,50,'blast',0,0,null);
+      } else if (h.kind==='mage') hitMonster(m,m===first?100:72,'magic',0,0,null);
+      else hitMonster(m,52,'arrow',0,0,null);
+    }
+  }
+  return true;
+}
+
+function updateHero(dt) {
+  const h=G.hero;
+  if (!h || G.phase!=='play' || heroControlsPaused() || dt<=0) return;
+  if (h.dead) {
+    h.respawn=Math.max(0,h.respawnAt-G.match.elapsed);
+    if (h.respawn<=1e-8) {
+      heroHome(h); h.rejoinIn=.55;
+      fxTimed(4,h.x,h.y+.07,h.z,2.8,2.8,.6,1.7,2.5,.9,.55,{ground:true});
+    }
+    return;
+  }
+  if (h.rejoinIn>0) {
+    h.rejoinIn=Math.max(0,h.rejoinIn-dt);
+    if (h.rejoinIn===0) setHeroPost(h,h.goal.x,h.goal.z);
+    else return;
+  }
+  const def=HERO_CLASSES[h.kind], combat=G.match.state==='combat';
+  h.readyTime=combat && h.charge>=100 ? h.readyTime+dt : 0;
+  h.flash=Math.max(0,h.flash-dt*6); h.flinch=Math.max(0,h.flinch-dt*5);
+  h.ultAnim=Math.max(0,h.ultAnim-dt/.9); h.guardTime=Math.max(0,h.guardTime-dt);
+  h.cd=Math.max(0,h.cd-dt); h.scanIn=Math.max(0,h.scanIn-dt);
+  h.comboTime=Math.max(0,h.comboTime-dt);
+  if (h.comboTime<1e-8) h.combo=0;
+  if (h.dance && combat) {
+    h.dance.next-=dt;
+    if (h.dance.next<=1e-8) danceCut(h);
+    return;
+  }
+  if (!combat) {
+    if (h.intent==='pursue') { h.route=[]; h.intent='hold'; }
+    if (h.intent==='hold') returnHeroToPost(h);
+    h.target=null; h.atk=-1; h.combo=0; h.comboTime=0; h.dance=null; h.guardTime=0;
+    moveHero(h,dt);
+    return;
+  }
+  if (h.intent!=='command') {
+    if (h.intent==='pursue' && atAttackPosition(h,h.target)) {
+      h.route=[]; h.intent='hold';
+    }
+    // Path planning is independent of the 60 Hz movement and strike loop.
+    if (h.scanIn<=0 && h.atk<0) {
+      h.scanIn=.42;
+      if (h.intent!=='hold' || !atAttackPosition(h,h.target)) chooseHeroTarget(h);
+      if (UI.manual===false && isHeroUltimateReady()) castHeroUltimate(true);
+      if (G.phase!=='play' || G.match.state!=='combat' || h.dead || h.dance) return;
+    }
+  }
+  moveHero(h,dt);
   engageHero(h);
   if (h.walking) return;
   if (!heroCanHit(h,h.target)) {
     h.target=null; h.atk=-1;
-    let best=Infinity;
-    for (const m of G.mons) if (heroCanHit(h,m)) {
-      const d=dist2(h.x,h.z,m.x,m.z); if (d<best) {best=d;h.target=m;}
-    }
   }
   if (!h.target) return;
   h.yaw=angDamp(h.yaw,Math.atan2(h.target.x-h.x,h.target.z-h.z),14,dt);
@@ -266,158 +469,4 @@ function updateHero(dt) {
     if (!h.landed && h.atk>=.48) {h.landed=true;heroStrike(h,h.target);}
     if (h.atk>=1) h.atk=-1;
   }
-}
-
-function initHeroArt() {
-  const red=C(0xb3333d), blue=C(0x253e79), green=C(0x245f48), ruby=C(0xa82560), trim=C(0xe2bc75);
-  const steel=C(0x445c78), hair=C(0x904c32), silver=C(0xb1b2b6), leather=COL.leather;
-  const darkHair=C(0x39343b), teal=C(0x64dacb), wine=C(0x531935), gold=C(0xe3ad60);
-  const cloth={l:L_CLOTH,n:10}, metal={l:L_METAL,rough:.38,n:10};
-  KIT.heroes={};
-  function cape(S,color,long) {
-    // Open at the front: the coloured lining shows alongside the breastplate.
-    const rings=[[.425,.226,.111,-.006],[.23,.211,.128,-.027],[-.08,.204,.15,-.072],
-      [long?-.48:-.33,.242,.179,-.109]];
-    const verts=rings.map(([y,w,d,z],row) => Array.from({length:11},(_,i)=>{
-      const a=PI*i/10, wave=Math.sin(i*2.45)*row*.008;
-      return [Math.cos(a)*(w+wave),y+(row===3?Math.cos(i*1.4)*.043:0),z-Math.sin(a)*(d+wave)];
-    }));
-    for(let i=0;i<3;i++) for(let j=0;j<10;j++){
-      const a=verts[i][j], b=verts[i][j+1], c=verts[i+1][j+1], d=verts[i+1][j];
-      S.quad(a,b,c,d,color,L_CLOTH,.8); S.quad(d,c,b,a,mulC(color,.72),L_CLOTH,.86);
-    }
-  }
-  function face(S,kind,color) {
-    const skin=kind==='mage'?C(0xb78469):COL.skin, knight=kind==='vanguard';
-    const male=knight || kind==='mage', jaw=male?.104:.078;
-    sculptForm(S,[[0,.008,.026,jaw*.7,.061],[0,.064,.029,jaw,.086],
-      [0,.143,.012,.111,.097],[0,.21,-.012,.093,.087]],skin,{n:10});
-    for(const side of [-1,1]) {
-      S.sph(.014,side*.046,.135,.101,COL.black,{sc:[1.35,.47,.37],w:6,h:4});
-      if(male) sculptForm(S,[[side*.029,.147,.104,.007],[side*.075,.153,.088,.009]],darkHair,{n:5});
-      if(kind==='ranger') {
-        sculptForm(S,[[side*.079,.111,-.002,.03],[side*.14,.148,-.014,.03,.016],
-          [side*.197,.203,-.062,.002]],skin,{n:6});
-        S.sph(.013,side*.14,.133,-.008,gold,{sc:[.6,1.3,.65],w:6,h:4,l:L_METAL});
-      }
-    }
-    S.add(gDome(10,4),{s:[.119,.101,.12],p:[0,.159,-.018],
-      c:kind==='ranger'?hair:kind==='duelist'?C(0x41263d):darkHair,smooth:true});
-    if(knight) {
-      sculptForm(S,[[0,.179,-.023,.124,.11],[0,.203,-.029,.119,.107]],trim,metal);
-      for (const side of [-1,1]) sculptForm(S,[[side*.091,.114,-.008,.024],
-        [side*.095,.17,-.018,.026],[side*.075,.202,-.037,.026]],darkHair,{n:7});
-    } else if(kind==='mage') {
-      // Exposed temples, moustache and close-cut beard keep his face clear of the high collar.
-      for (const side of [-1,1]) {
-        sculptForm(S,[[side*.102,.118,-.006,.016],[side*.106,.161,-.015,.023],
-          [side*.09,.194,-.054,.024]],silver,{n:7});
-        sculptForm(S,[[side*.009,.076,.11,.008],[side*.031,.074,.114,.01],
-          [side*.054,.067,.1,.005]],darkHair,{n:6});
-      }
-      sculptForm(S,[[0,.012,.06,.046,.035],[0,.026,.069,.063,.034],
-        [0,.045,.078,.052,.027]],darkHair,{n:8});
-    } else if(kind==='ranger') {
-      S.add(gDome(12,5),{s:[.145,.145,.149],p:[0,.159,-.054],c:green,l:L_CLOTH,smooth:true});
-      for(const side of [-1,1]) sculptForm(S,[[side*.095,.238,-.054,.039],[side*.12,.163,-.037,.036],
-        [side*.095,.052,-.055,.039]],green,cloth);
-      sculptForm(S,[[.081,.172,.043,.028],[.102,.079,.047,.039],[.096,-.014,.052,.03],
-        [.075,-.092,.055,.012]],hair,{n:7});
-    } else {
-      const locks=C(0x493044);
-      S.sph(.088,.014,.277,-.084,locks,{sc:[1,.85,1],w:9,h:5});
-      sculptForm(S,[[0,.24,-.069,.081,.066],[.012,.261,-.08,.085,.071]],gold,metal);
-      sculptForm(S,[[.068,.244,-.069,.049],[.144,.191,-.087,.058],
-        [.181,.077,-.06,.049],[.169,-.017,-.01,.027],[.14,-.059,.014,.007]],locks,{n:7});
-      S.add(gOct(),{s:[.036,.071,.018],p:[-.031,.229,.082],c:C(0xfa467f),rough:.25,emis:.16});
-      for (const side of [-1,1]) S.sph(.016,side*.109,.097,.016,gold,{sc:[.7,1.7,.75],w:7,h:4});
-    }
-  }
-  for(const [kind,color] of Object.entries({vanguard:red,mage:blue,ranger:green,duelist:ruby})) {
-    const kit={...KIT.foot};
-    kit.head=new PartBatch(S=>face(S,kind,color),1,{rad:.16});
-    kit.torso=new PartBatch(S=>{
-      const knight=kind==='vanguard', duelist=kind==='duelist';
-      sculptForm(S,[[0,-.064,0,knight?.165:.136,.106],[0,.112,0,knight?.158:.119,.101],
-        [0,.267,.011,knight?.204:.161,.129],[0,.37,-.002,knight?.243:.182,.13],
-        [0,.431,-.012,.11,.093]],knight?steel:color,knight || duelist?metal:cloth);
-      if (!duelist) cape(S,color,kind!=='ranger');
-      if(knight){
-        for(const side of [-1,1]) {
-          sculptForm(S,[[side*.231,.349,.003,.117,.131],[side*.239,.396,-.013,.124,.144],
-            [side*.221,.449,-.022,.092,.103],[side*.195,.478,-.025,.044,.075]],steel,metal);
-          sculptForm(S,[[side*.233,.355,.005,.118,.136],[side*.237,.373,-.004,.127,.141]],trim,metal);
-        }
-        sculptForm(S,[[0,.181,.124,.009],[0,.302,.151,.041],[0,.4,.117,.014]],trim,metal);
-      } else if(kind==='mage'){
-        sculptForm(S,[[0,-.386,0,.212,.165],[0,-.24,0,.188,.144],[0,.038,0,.143,.112]],blue,cloth);
-        sculptForm(S,[[0,.334,-.012,.169,.129],[0,.403,-.031,.188,.13],
-          [0,.492,-.06,.139,.106]],blue,cloth);
-        sculptForm(S,[[0,.008,.012,.148,.111],[0,.055,.009,.147,.115]],teal,cloth);
-        for (const side of [-1,1]) sculptForm(S,[[side*.031,.144,.114,.009],
-          [side*.062,.28,.143,.014],[side*.127,.399,.075,.017]],teal,{n:5,emis:.14});
-      } else if(kind==='ranger') {
-        sculptForm(S,[[.099,.016,.073,.03],[-.018,.21,.139,.035],[-.155,.373,.069,.034]],leather,{n:7});
-        for (const side of [-1,1]) sculptForm(S,[[side*.177,.357,0,.072,.097],
-          [side*.184,.38,-.009,.081,.104],[side*.158,.427,-.015,.055,.077]],gold,metal);
-        sculptForm(S,[[-.09,-.09,-.14,.049],[.088,.368,-.18,.06]],leather,{n:7});
-        for(let i=0;i<3;i++) S.seg([.07+i*.028,.32,-.18],[.1+i*.038,.52+(i%2)*.06,-.199],.009,.014,trim,{n:4});
-      } else {
-        // Two offset skirt panels and a gold shoulder fan give the duelist a
-        // narrow waist and a flourished silhouette even from the back.
-        for (const side of [-1,1]) {
-          const length=side<0?.43:.31;
-          sculptForm(S,[[side*.181,-length,-.061,.036,.04],[side*.157,-.249,-.043,.072,.07],
-            [side*.133,-.117,-.008,.085,.095],[side*.127,.012,-.004,.05,.084]],side<0?ruby:wine,cloth);
-          sculptForm(S,[[side*.115,.091,.07,.015],[side*.111,.228,.112,.021],
-            [side*.151,.323,.066,.027]],gold,metal);
-        }
-        sculptForm(S,[[0,.004,.004,.15,.117],[0,.056,.005,.139,.115]],gold,metal);
-        S.add(gOct(),{s:[.05,.07,.027],p:[0,.051,.109],c:C(0xfe3766),rough:.21,emis:.19});
-        for (let j=0;j<3;j++) {
-          const x=-.183-j*.032;
-          sculptForm(S,[[x+.027,.367,-.02+j*.036,.036],[x,.433,-.024+j*.032,.047],
-            [x-.051,.487+j*.02,-.068+j*.04,.003]],j===1?ruby:gold,metal);
-        }
-      }
-    },1,{rad:.22});
-    KIT.heroes[kind]=kit;
-  }
-  KIT.duelBlade=new PartBatch(S=>{
-    sculptForm(S,[[0,-.108,0,.022],[0,.091,0,.025]],wine,{n:7});
-    sculptForm(S,[[-.105,.081,-.001,.009],[-.06,.117,0,.025],[.032,.106,0,.023],
-      [.079,.138,0,.007]],gold,metal);
-    sculptForm(S,[[0,.112,0,.037,.012],[-.019,.22,0,.055,.013],
-      [-.052,.38,-.002,.048,.011],[-.1,.517,-.006,.028,.008],[-.151,.589,-.008,.002,.002]],
-      C(0xc6b9ca),{n:4,l:L_METAL,rough:.28});
-    S.add(gOct(),{s:[.033,.053,.021],p:[0,.108,.017],c:C(0xe93467),rough:.28,emis:.18});
-  },2,{rad:.08});
-  KIT.heroStaff=new PartBatch(S=>{
-    sculptForm(S,[[0,-.49,0,.023],[0,.24,0,.027],[-.013,.72,.006,.035],[0,.864,0,.048]],leather,{n:8,l:L_WOOD});
-    for(const sd of [-1,1]) sculptForm(S,[[sd*.018,.77,0,.029],[sd*.106,.885,0,.032],
-      [sd*.092,1.009,.003,.019],[sd*.057,1.063,0,.003]],trim,metal);
-    S.add(gOct(),{s:[.083,.163,.07],p:[0,.996,0],r:[0,.35,0],c:teal,rough:.22,emis:.7});
-  },1,{rad:.11});
-}
-
-function drawHero() {
-  const h=G.hero;
-  if (!h || h.dead) return;
-  const ink=HERO_CLASSES[h.kind].color, vanguard=h.kind==='vanguard';
-  const duelist=h.kind==='duelist';
-  h.weapon=vanguard?KIT.item.blade:duelist?KIT.duelBlade:h.kind==='mage'?KIT.heroStaff:null;
-  h.offhand=duelist?KIT.duelBlade:null;
-  h.shield=vanguard?KIT.item.shieldH:null; h.shieldTint=vanguard?[1.32,.82,.68]:null;
-  h.staff=h.kind==='mage'; h.bow=h.kind==='ranger';
-  h.cast=h.staff && h.atk>=0?Math.sin(h.atk*PI):0;
-  h.draw=h.bow && h.atk>=0?Math.max(0,1-Math.abs(.46-h.atk)*2.2):0;
-  h.wScale=vanguard?1.25:1;
-  rigHuman(KIT.heroes[h.kind],SPEC.foot,h);
-  const ring=1.73+.06*Math.sin(G.t*3);
-  FX.add.push(h.x,h.y+.032,h.z,ring,ring,0,0,ink[0],ink[1],ink[2],.81,4,0,.19,1);
-  if(h.walking) {
-    const y=heroWalkHeight(G.B,h.goal.x,h.goal.z);
-    FX.add.push(h.goal.x,y+.055,h.goal.z,1.18,1.18,0,0,ink[0],ink[1],ink[2],.76,4,0,.14,1);
-  }
-  G.hbars.push({x:h.x,y:h.y+2.34,z:h.z,f:h.hp/h.maxHp,boss:false,man:true,hero:true});
 }

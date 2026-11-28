@@ -391,7 +391,50 @@ const AU = (function () {
     grains(d, t + 0.08, 5, 0.32, 0.12, 0.006, 0.02, 2000, 4200, 6, 1);
   };
 
+  // Signature sounds stay on the ordinary positional SFX bus and reuse its noise buffers.
+  function struckNote(dest, t, type, startHz, endHz, duration, peak) {
+    const envelope = gn(dest);
+    const note = osc(type, startHz, t, duration, envelope);
+    sw(note.frequency, t, startHz, endHz, duration);
+    ad(envelope.gain, t, peak, .009, duration - .009);
+  }
+
+  function swish(dest, t, from, to, duration, peak) {
+    const envelope = gn(dest), sweep = flt(envelope, 'bandpass', from, 1.25);
+    noi(t, duration, sweep, bufPink);
+    sw(sweep.frequency, t, from, to, duration);
+    ad(envelope.gain, t, peak, duration * .18, duration * .82);
+  }
+
+  S.aegisBreak = (d, t) => {
+    struckNote(d, t, 'triangle', 285, 180, .23, .36);
+    struckNote(d, t + .04, 'sine', 142, 48, .66, .85);
+    swish(d, t + .035, 1450, 225, .34, .65);
+  };
+  S.starfall = (d, t) => {
+    for (const [delay, hz] of [[0, 880], [.075, 659], [.16, 440]]) {
+      struckNote(d, t + delay, 'sine', hz * 1.04, hz, .46, .26);
+    }
+    struckNote(d, t + .22, 'triangle', 196, 82, .60, .55);
+  };
+  S.galeVolley = (d, t) => {
+    for (const [delay, hz] of [[0, 480], [.075, 570], [.16, 710]]) {
+      swish(d, t + delay, hz * 1.7, hz * 4, .18, .65);
+      struckNote(d, t + delay, 'triangle', hz, hz * .55, .12, .24);
+    }
+  };
+  S.crimsonWaltz = (d, t) => {
+    swish(d, t, 700, 2500, .13, .8);
+    swish(d, t + .105, 1350, 3800, .12, .65);
+    swish(d, t + .24, 2400, 480, .26, .85);
+    struckNote(d, t + .25, 'triangle', 332, 105, .32, .47);
+  };
+
   const DEF = {
+    'ult-vanguard': [S.aegisBreak, .35, .20, 3, .75, .86],
+    'ult-mage': [S.starfall, .35, .28, 3, .86, .85],
+    'ult-ranger': [S.galeVolley, .35, .12, 3, .40, .88],
+    'ult-duelist': [S.crimsonWaltz, .35, .15, 3, .63, .86],
     bow: [S.bow, 0.05, 0.18, 1, 0.3, 0.55],
     briar: [S.arrowHit, 0.1, .14, 1, .65, .63],
     prism: [S.zap, 0.13, .18, 1, .8, .62],
